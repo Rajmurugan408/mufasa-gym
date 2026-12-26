@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Save, KeyRound, Download, Loader2 } from 'lucide-react';
 import type { GymSettings } from '../../types/gym.ts';
-import { apiRequest, getApiAuthToken } from '../../lib/api.ts';
+import { apiRequest } from '../../lib/api.ts';
 import { InputField, inputClass, PageSkeleton, textareaClass } from '../../components/BrandUI.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
 
@@ -22,9 +22,8 @@ export default function SettingsPage() {
   const handleDownloadZip = async () => {
     setDownloadingZip(true);
     try {
-      const token = getApiAuthToken();
       const res = await fetch('/api/admin/export-project-zip', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => null)) as { error?: string } | null;

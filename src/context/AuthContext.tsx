@@ -33,14 +33,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         supabaseConfigured: false,
         gymName: 'MUFSA GYM',
       });
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void refreshStatus();
-  }, [refreshStatus]);
+    let cancelled = false;
+    (async () => {
+      await refreshStatus();
+      try {
+        const me = await apiRequest<{ admin: AdminProfile }>('/api/auth/me');
+        if (!cancelled) {
+          setAdmin(me.admin);
+        }
+      } catch {
+        if (!cancelled) setAdmin(null);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await apiRequest<{ admin: AdminProfile; token: string }>('/api/auth/login', {
@@ -96,6 +111,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  if (!ctx) throw new Error('useAuth must be inside AuthProvider');
   return ctx;
 }

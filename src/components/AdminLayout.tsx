@@ -55,7 +55,7 @@ export interface AdminOutletContext {
 }
 
 export default function AdminLayout() {
-  const { admin, token, loading, logout } = useAuth();
+  const { admin, loading, logout } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -66,25 +66,25 @@ export default function AdminLayout() {
   const [realtimeTick, setRealtimeTick] = useState(0);
 
   const refreshPendingCount = useCallback(async () => {
-    if (!token) return;
+    if (!admin) return;
     try {
       const summary = await apiRequest<DashboardSummary>('/api/admin/dashboard');
       setPendingCount(summary.stats.pendingRegistrations);
     } catch {
       // ignore transient error
     }
-  }, [token]);
+  }, [admin]);
 
   useEffect(() => {
-    if (admin && token) {
+    if (admin) {
       void refreshPendingCount();
     }
-  }, [admin, token, refreshPendingCount, location.pathname]);
+  }, [admin, refreshPendingCount, location.pathname]);
 
   // Live SSE connection for instant notifications when customers submit registrations
   useEffect(() => {
-    if (!admin || !token) return;
-    const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+    if (!admin) return;
+    const es = new EventSource('/api/events', { withCredentials: true });
     es.addEventListener('update', (ev) => {
       try {
         const data = JSON.parse((ev as MessageEvent).data) as {
@@ -109,7 +109,7 @@ export default function AdminLayout() {
     return () => {
       es.close();
     };
-  }, [admin, token, toast, refreshPendingCount]);
+  }, [admin, toast, refreshPendingCount]);
 
   if (loading) {
     return (

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
 
 import JSZip from 'jszip';
@@ -23,10 +24,13 @@ import {
 import {
   authenticateAdminCredentials,
   claimInitialAdmin,
+  clearAuthCookie,
   destroySession,
+  extractToken,
   hashPassword,
   needsInitialAdminSetup,
   requireAdmin,
+  setAuthCookie,
   verifyBearerToken,
   verifyPassword,
   type AuthedRequest,
@@ -126,6 +130,7 @@ function getClientErrorMessage(err: unknown): string {
 export function createApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
+  app.use(cookieParser());
   app.use(
     express.json({
       limit: '5mb',
@@ -362,6 +367,7 @@ export function createApp(): express.Express {
       }
       try {
         const result = await claimInitialAdmin(email, fullName || 'Gym Owner', password);
+        setAuthCookie(res, result.token);
         res.status(201).json(result);
       } catch (err) {
         res.status(409).json({ error: getClientErrorMessage(err) });
@@ -384,14 +390,13 @@ export function createApp(): express.Express {
         res.status(401).json({ error: 'Invalid email or password.' });
         return;
       }
+      setAuthCookie(res, result.token);
       res.json(result);
     },
   );
 
   app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {
-    const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (token) destroySession(token);
+    clearAuthCookie(res);
     res.json({ ok: true });
   });
 
@@ -448,7 +453,7 @@ export function createApp(): express.Express {
   // PROTECTED REALTIME STREAM (SSE)
   // ---------------------------------------------------------------------------
   app.get('/api/events', async (req: Request, res: Response) => {
-    const token = String(req.query.token || '');
+    const token = extractToken(req);
     const admin = await verifyBearerToken(token);
     if (!admin) {
       res.status(401).json({ error: 'Unauthorized' });

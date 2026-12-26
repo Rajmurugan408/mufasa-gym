@@ -3,25 +3,12 @@ import type { Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
 import type { AdminProfile } from '../types/gym.ts';
 import { isSupabaseServerConfigured, loadState, withWriteLock } from './store.ts';
-
-interface SessionEntry {
-  token: string;
-  admin: AdminProfile;
-  expiresAt: number;
-}
+import { SignJWT, jwtVerify } from 'jose';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const sessions = new Map<string, SessionEntry>();
-
-// Ephemeral cleanup of expired sessions
-setInterval(() => {
-  const now = Date.now();
-  for (const [token, entry] of sessions.entries()) {
-    if (now > entry.expiresAt) {
-      sessions.delete(token);
-    }
-  }
-}, 10 * 60 * 1000).unref();
+const JWT_ISSUER = 'mufsa-gym';
+const JWT_AUDIENCE = 'mufsa-gym-admin';
+export const AUTH_COOKIE_NAME = 'mufsa_admin_session';
 
 export function hashPassword(password: string, existingSalt?: string): { salt: string; hash: string } {
   const salt = existingSalt || crypto.randomBytes(16).toString('hex');
@@ -36,18 +23,49 @@ export function verifyPassword(password: string, salt: string, expectedHash: str
   return crypto.timingSafeEqual(derived, expected);
 }
 
-export function createSession(admin: AdminProfile): string {
-  const token = crypto.randomBytes(32).toString('base64url');
-  sessions.set(token, {
-    token,
-    admin,
-    expiresAt: Date.now() + SESSION_TTL_MS,
-  });
+/**
+ * Returns the HMAC secret used to sign/verify JWTs. Requires SESSION_SECRET
+ * to be at least 32 bytes. Never falls back to a hardcoded value.
+ */
+export function getSessionSecret(): Uint8Array {
+  const secret = (process.env.SESSION_SECRET || '').trim();
+  if (!secret) {
+    throw new Error('SESSION_SECRET is not configured. Set it to at least 32 random bytes.');
+  }
+  const bytes = Buffer.from(secret, 'utf8');
+  if (bytes.length < 32) {
+    throw new Error('SESSION_SECRET must be at least 32 bytes.');
+  }
+  return new Uint8Array(bytes);
+}
+
+export async function createSession(admin: AdminProfile): Promise<string> {
+  // Supabase mode uses Supabase's own access token; only server mode issues JWTs.
+  if (isSupabaseServerConfigured()) {
+    // Caller should use Supabase token; this path is not used in Supabase mode.
+    return crypto.randomBytes(32).toString('base64url');
+  }
+  const secret = getSessionSecret();
+  const now = Math.floor(Date.now() / 1000);
+  const token = await new SignJWT({
+    email: admin.email,
+    name: admin.fullName,
+    role: admin.role,
+    createdAt: admin.createdAt,
+    updatedAt: admin.updatedAt,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(admin.id)
+    .setIssuer(JWT_ISSUER)
+    .setAudience(JWT_AUDIENCE)
+    .setIssuedAt(now)
+    .setExpirationTime(now + Math.floor(SESSION_TTL_MS / 1000))
+    .sign(secret);
   return token;
 }
 
-export function destroySession(token: string) {
-  sessions.delete(token);
+export function destroySession(_token: string) {
+  // Stateless JWT: nothing to delete server-side. Cookie is cleared by the caller.
 }
 
 export function getEnvAdminConfig(): { email: string; password: string } | null {
@@ -75,7 +93,7 @@ export async function claimInitialAdmin(
   if (getEnvAdminConfig()) {
     throw new Error('Admin password is already configured via environment variables.');
   }
-  return withWriteLock((state) => {
+  return withWriteLock(async (state) => {
     if (state.adminCredentials.length > 0) {
       throw new Error('An administrator account has already been created.');
     }
@@ -100,7 +118,7 @@ export async function claimInitialAdmin(
       createdAt: cred.createdAt,
       updatedAt: cred.updatedAt,
     };
-    const token = createSession(admin);
+    const token = await createSession(admin);
     return { admin, token };
   });
 }
@@ -157,7 +175,8 @@ export async function authenticateAdminCredentials(
         createdAt: now,
         updatedAt: now,
       };
-      return { admin, token: createSession(admin) };
+      const token = await createSession(admin);
+      return { admin, token };
     }
     return null;
   }
@@ -175,7 +194,8 @@ export async function authenticateAdminCredentials(
     createdAt: match.createdAt,
     updatedAt: match.updatedAt,
   };
-  return { admin, token: createSession(admin) };
+  const token = await createSession(admin);
+  return { admin, token };
 }
 
 export async function verifyBearerToken(token: string): Promise<AdminProfile | null> {
@@ -208,13 +228,26 @@ export async function verifyBearerToken(token: string): Promise<AdminProfile | n
     }
   }
 
-  const entry = sessions.get(token);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    sessions.delete(token);
+  // Server mode: verify JWT signature, issuer, audience, expiry
+  try {
+    const secret = getSessionSecret();
+    const { payload } = await jwtVerify(token, secret, {
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+    });
+    const admin: AdminProfile = {
+      id: String(payload.sub || ''),
+      email: String(payload.email || ''),
+      fullName: String(payload.name || ''),
+      role: payload.role === 'owner' ? 'owner' : 'admin',
+      createdAt: String(payload.createdAt || new Date().toISOString()),
+      updatedAt: String(payload.updatedAt || new Date().toISOString()),
+    };
+    if (!admin.id || !admin.email) return null;
+    return admin;
+  } catch {
     return null;
   }
-  return entry.admin;
 }
 
 export interface AuthedRequest extends Request {
@@ -222,9 +255,24 @@ export interface AuthedRequest extends Request {
   authToken?: string;
 }
 
-export async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+/**
+ * Extracts the auth token from cookie or Authorization header.
+ */
+export function extractToken(req: Request): string {
+  // Cookie first
+  const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
+  if (cookies && cookies[AUTH_COOKIE_NAME]) {
+    return String(cookies[AUTH_COOKIE_NAME]).trim();
+  }
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (header.startsWith('Bearer ')) {
+    return header.slice(7).trim();
+  }
+  return '';
+}
+
+export async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  const token = extractToken(req);
   const admin = await verifyBearerToken(token);
   if (!admin) {
     res.status(401).json({ error: 'Unauthorized. Please sign in as an administrator.' });
@@ -233,4 +281,28 @@ export async function requireAdmin(req: AuthedRequest, res: Response, next: Next
   req.admin = admin;
   req.authToken = token;
   next();
+}
+
+/**
+ * Sets the auth cookie on a response.
+ */
+export function setAuthCookie(res: Response, token: string) {
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  res.cookie(AUTH_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: SESSION_TTL_MS,
+  });
+}
+
+export function clearAuthCookie(res: Response) {
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  res.clearCookie(AUTH_COOKIE_NAME, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+  });
 }
