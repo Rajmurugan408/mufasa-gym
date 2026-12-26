@@ -1,0 +1,92 @@
+# MUFSA GYM — Membership Management System
+
+**Tagline:** TRAIN HARD. STAY STRONG.
+
+A full-stack Gym Membership Management System featuring a mobile-first QR customer self-registration portal and a protected Admin Dashboard with real-time updates, atomic registration approval, Excel-style member database, payments, attendance tracking, WhatsApp expiry reminders, printable A4 QR posters, and 7-sheet Excel workbook exports.
+
+---
+
+## Features & Routes
+
+**Public Routes**
+- `/` — Gym welcome landing page with live membership plans from the database
+- `/register` — 4-step mobile-first customer registration form (auto age, adult BMI, photo resize, validation, duplicate protection)
+- `/success` — Confirmation screen displaying the customer's unique `REG-000001` ID
+- `/login` — Secure admin login (includes first-run owner claim setup when `ADMIN_PASSWORD` is unset)
+
+**Protected Admin Routes**
+- `/admin` — Live statistics, 5 Recharts visualizations, recent activity, birthdays, and quick actions
+- `/admin/registrations` — Real-time registration queue with review, rejection, and atomic approval (`MFG-000001`)
+- `/admin/add-member` — Manual member registration sharing the same member database
+- `/admin/members` — Excel-like sortable, filterable spreadsheet with column toggles, pagination, archive/restore, import preview, and `.xlsx`/`.csv` export
+- `/admin/members/:id` — Individual member profile, weight progress chart, renewal, balance collection, PDF ID card, receipts, and WhatsApp link
+- `/admin/attendance` — Daily check-in / check-out in `Asia/Kolkata` timezone with expired membership warnings and Excel export
+- `/admin/plans` — Create, edit, price, activate, or deactivate membership plans
+- `/admin/payments` — Daily/monthly/yearly collections, idempotent balance payments, and PDF receipts
+- `/admin/expiry` — Expiring Today, 3/7/15 Days, Expired, and Pending Payments queues with WhatsApp click-to-chat reminders
+- `/admin/reports` — Date-filtered reports, CSV/PDF downloads, and full 7-sheet Excel workbook snapshot
+- `/admin/qrcode` — Permanent scannable registration QR code, PNG download, printable A4 PDF poster, and localhost URL check
+- `/admin/settings` — Gym identity, timings, terms, receipt footer/prefix, WhatsApp reminder template, registration URL, and password update
+
+---
+
+## Database & Persistence Modes
+
+### Mode A: Production Supabase PostgreSQL (Recommended for Deployment)
+1. Create a free Supabase project at [supabase.com](https://supabase.com).
+2. Open the **SQL Editor** in Supabase and run `/supabase/migrations/0001_mufsa_gym_schema.sql`.
+   - Creates all 11 tables (`admin_profiles`, `registrations`, `members`, `membership_plans`, `memberships`, `payments`, `attendance`, `fitness_progress`, `notifications`, `gym_settings`, `audit_logs`), RLS policies, Storage bucket `member-photos`, Realtime publication, and `approve_registration_atomic`.
+3. Deploy the Edge Function:
+   ```bash
+   supabase functions deploy submit-registration
+   ```
+4. Create your owner account in **Supabase Authentication → Users** (disable public signups), then insert its `id` and `email` into `public.admin_profiles` with role `'owner'`.
+5. Set these environment variables in your host (or `.env`):
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+   - `SUPABASE_URL`
+   - `SUPABASE_SERVICE_ROLE_KEY` (server-side only — never expose in frontend code)
+   - `APP_URL` (your deployed HTTPS domain for production QR codes)
+
+### Mode B: Local / Preview Server-Backed Persistent Mode
+When Supabase environment variables are not set, the built-in Express server (`server.ts`) persists all records atomically to `data/mufsa-gym-store.json` (never `localStorage`), broadcasts live updates over Server-Sent Events (`/api/events`), and secures passwords using `crypto.scrypt`. On first visit to `/login`, claim your owner admin account using the inline setup form (or set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in your environment).
+
+---
+
+## Local Installation
+
+```bash
+npm install
+cp .env.example .env
+npm run dev
+```
+
+Run unit tests:
+```bash
+npx --yes tsx --test src/lib/gymLogic.test.ts
+```
+
+Build for production:
+```bash
+npm run build
+```
+
+---
+
+## Vercel Deployment Instructions
+
+1. Push this repository to GitHub.
+2. Import the project in Vercel.
+3. Configure environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `APP_URL`).
+4. Deploy — `vercel.json` is pre-configured for SPA client routing.
+5. After deployment, open `/admin/qrcode`, confirm your live HTTPS `/register` URL is set, and download the printable A4 reception poster PDF.
+
+---
+
+## Security Highlights
+- Strict separation between public registration submission and admin operations.
+- No hardcoded admin passwords or public admin signup.
+- Session tokens are held in memory rather than `localStorage`.
+- Server-side Zod validation, rate limiting, honeypot spam protection, and duplicate mobile prevention.
+- Formula-injection sanitization on all exported CSV and Excel cells.
+- Audit logging for admin mutations (`audit_logs`).

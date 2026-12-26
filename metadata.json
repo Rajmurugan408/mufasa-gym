@@ -1,0 +1,6 @@
+{
+  "name": "MUFSA GYM",
+  "description": "Modern gym membership management system with QR self-registration, real-time admin approvals, Excel-style member database, payments, attendance, and reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
