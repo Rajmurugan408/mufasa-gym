@@ -123,7 +123,7 @@ function getClientErrorMessage(err: unknown): string {
   return 'Request failed.';
 }
 
-async function startServer() {
+export function createApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(
@@ -2512,6 +2512,12 @@ async function startServer() {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApp();
+
   // ---------------------------------------------------------------------------
   // VITE MIDDLEWARE (Dev) / STATIC SERVING (Prod)
   // ---------------------------------------------------------------------------
@@ -2556,7 +2562,13 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start MUFSA GYM server:', err);
-  process.exit(1);
-});
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'));
+
+if (isDirectRun) {
+  startServer().catch((err) => {
+    console.error('Failed to start MUFSA GYM server:', err);
+    process.exit(1);
+  });
+}

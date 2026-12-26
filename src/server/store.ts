@@ -373,8 +373,12 @@ let cachedState: DatabaseState | null = null;
 let writeChain: Promise<unknown> = Promise.resolve();
 
 function ensureDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+  } catch {
+    // Read-only filesystem (e.g. serverless): keep running with in-memory state.
   }
 }
 
@@ -410,10 +414,14 @@ export function loadState(): DatabaseState {
 }
 
 function persistState(state: DatabaseState) {
-  ensureDir();
-  const tmpPath = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-  fs.renameSync(tmpPath, DATA_FILE);
+  try {
+    ensureDir();
+    const tmpPath = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
+    fs.renameSync(tmpPath, DATA_FILE);
+  } catch {
+    // Read-only filesystem (e.g. serverless): skip persistence, keep in-memory state.
+  }
 }
 
 /**
