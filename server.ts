@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import dotenv from 'dotenv';
-import { createServer as createViteServer } from 'vite';
+
 import JSZip from 'jszip';
 import {
   buildDashboardSummary,
@@ -2525,6 +2525,7 @@ async function startServer() {
   const distPath = path.resolve(process.cwd(), 'dist');
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
