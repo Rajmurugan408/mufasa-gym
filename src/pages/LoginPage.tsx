@@ -197,18 +197,25 @@ export default function LoginPage() {
 
               {!isSetup && (
                 <div className="pt-2 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setShowResetHelp((v) => !v)}
-                    className="text-xs text-[#A78BFA] hover:text-white transition-colors"
-                  >
-                    Forgot password?
-                  </button>
-                  {showResetHelp && (
+                  {authStatus?.mode === 'supabase' ? (
+                    <Link
+                      to="/reset-password"
+                      className="text-xs text-[#A78BFA] hover:text-white transition-colors"
+                    >
+                      Forgot password?
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowResetHelp((v) => !v)}
+                      className="text-xs text-[#A78BFA] hover:text-white transition-colors"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                  {!authStatus?.supabaseConfigured && showResetHelp && (
                     <p className="mt-2.5 text-xs text-[#A1A1AA] leading-relaxed bg-[#0D0D10] border border-white/[0.08] rounded-lg p-3 text-left">
-                      {authStatus?.mode === 'supabase'
-                        ? 'Use Supabase Authentication → Users to send a password reset email to your registered administrator account.'
-                        : 'Set ADMIN_EMAIL and ADMIN_PASSWORD in your environment variables and restart the server to override the administrator password securely.'}
+                      Set ADMIN_EMAIL and ADMIN_PASSWORD in your environment variables and restart the server to override the administrator password securely.
                     </p>
                   )}
                 </div>

@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.tsx';
 import { ToastProvider } from './context/ToastContext.tsx';
 import AdminLayout from './components/AdminLayout.tsx';
@@ -6,6 +6,7 @@ import WelcomePage from './pages/WelcomePage.tsx';
 import RegisterPage from './pages/RegisterPage.tsx';
 import SuccessPage from './pages/SuccessPage.tsx';
 import LoginPage from './pages/LoginPage.tsx';
+import ResetPasswordPage from './pages/ResetPasswordPage.tsx';
 import DashboardPage from './pages/admin/DashboardPage.tsx';
 import RegistrationsPage from './pages/admin/RegistrationsPage.tsx';
 import AddMemberPage from './pages/admin/AddMemberPage.tsx';
@@ -31,6 +32,7 @@ export default function App() {
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/success" element={<SuccessPage />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Protected Admin Routes */}
             <Route path="/admin" element={<AdminLayout />}>

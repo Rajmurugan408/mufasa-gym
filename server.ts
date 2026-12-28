@@ -35,6 +35,7 @@ import {
   verifyPassword,
   type AuthedRequest,
 } from './src/server/auth.ts';
+import { createClient } from '@supabase/supabase-js';
 import { broadcastEvent, registerSseClient } from './src/server/events.ts';
 import {
   addCalendarMonths,
@@ -449,6 +450,126 @@ export function createApp(): express.Express {
       res.status(500).json({ error: 'Could not update password.' });
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // SUPABASE PASSWORD RESET FLOWS (public, no admin auth required)
+  // ---------------------------------------------------------------------------
+
+  app.post(
+    '/api/auth/forgot-password',
+    rateLimit('auth-forgot', 5, 15 * 60 * 1000),
+    async (req: Request, res: Response) => {
+      if (!isSupabaseServerConfigured()) {
+        res.status(400).json({
+          error: 'Password reset is only available when Supabase Authentication is configured.',
+        });
+        return;
+      }
+
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+
+      try {
+        const supabase = createClient(
+          process.env.SUPABASE_URL!,
+          process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        );
+
+        // Build the redirect URL for the recovery email.
+        // Prefer an explicit override, fall back to APP_URL, then the hardcoded production domain.
+        const redirectTo =
+          (process.env.RECOVERY_REDIRECT_URL || '').trim() ||
+          (process.env.APP_URL || '').trim() ||
+          'https://mufasa-gym.vercel.app';
+
+        const { error } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo,
+        });
+
+        if (error) {
+          console.error('Supabase resetPasswordForEmail error:', error.message);
+          res.status(500).json({ error: 'Unable to send recovery email. Please try again.' });
+          return;
+        }
+
+        // Always return success to avoid email enumeration.
+        res.json({ ok: true, message: 'If that email is registered, a recovery link has been sent.' });
+      } catch (err) {
+        console.error('forgot-password error:', err);
+        res.status(500).json({ error: 'Unable to send recovery email. Please try again.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/auth/reset-password',
+    rateLimit('auth-reset', 10, 15 * 60 * 1000),
+    async (req: Request, res: Response) => {
+      if (!isSupabaseServerConfigured()) {
+        res.status(400).json({
+          error: 'Password reset is only available when Supabase Authentication is configured.',
+        });
+        return;
+      }
+
+      const { token, newPassword, confirmPassword } = req.body || {};
+      if (!token || typeof token !== 'string') {
+        res.status(400).json({ error: 'A reset token is required.' });
+        return;
+      }
+      if (typeof newPassword !== 'string' || newPassword.length < 8) {
+        res.status(400).json({ error: 'New password must be at least 8 characters.' });
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        res.status(400).json({ error: 'Passwords do not match.' });
+        return;
+      }
+
+      try {
+        const supabase = createClient(
+          process.env.SUPABASE_URL!,
+          process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        );
+
+        // Validate the recovery token and exchange it for a session.
+        // The token from the URL is the full access_token from the recovery session.
+        // Use getUser to verify it instead of verifyOtp (which needs phone for mobile OTP).
+        const { data: tokenData, error: tokenError } = await supabase.auth.getUser(token);
+
+        if (tokenError || !tokenData?.user) {
+          // Distinguish invalid/expired tokens from other errors for the UI.
+          let message = 'Invalid or expired recovery link.';
+          if (tokenError?.code === 'otp_expired') {
+            message = 'This recovery link has expired. Request a new one.';
+          } else if (tokenError?.code === 'invalid_grant' || tokenError?.code === 'invalid_token') {
+            message = 'This recovery link is invalid or has already been used.';
+          }
+          res.status(400).json({ error: message });
+          return;
+        }
+
+        // Update the password using the verified recovery session.
+        const { error: updateError } = await supabase.auth.updateUser({
+          password: newPassword,
+        });
+
+        if (updateError) {
+          console.error('Supabase updateUser error:', updateError.message);
+          res.status(500).json({ error: 'Could not update the password. Please try again.' });
+          return;
+        }
+
+        res.json({ ok: true, message: 'Password updated successfully.' });
+      } catch (err) {
+        console.error('reset-password error:', err);
+        res.status(500).json({ error: 'Could not update the password. Please try again.' });
+      }
+    },
+  );
 
   // ---------------------------------------------------------------------------
   // PROTECTED REALTIME STREAM (SSE)
