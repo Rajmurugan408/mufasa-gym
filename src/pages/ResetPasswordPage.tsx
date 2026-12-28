@@ -1,36 +1,62 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { createClient } from '@supabase/supabase-js';
 import { Loader2, Lock, AlertCircle, ArrowLeft } from 'lucide-react';
 import { InputField, inputClass } from '../components/BrandUI.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 
-async function readRecoveryToken(): Promise<string | null> {
+function getSupabaseBrowserClient() {
   const url = typeof window !== 'undefined' ? window.location.href : '';
-  const rawToken = new URLSearchParams(window.location.search).get('token');
+  const searchParams = new URLSearchParams(window.location.search);
+  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-  if (rawToken) {
-    return rawToken;
-  }
-
-  // Supabase recovery links can arrive as a URL fragment:
-  //   https://.../reset-password/#_=                  (trivial)
-  //   https://.../reset-password/?_escaped_fragment_= (SSR fallback)
-  //   https://.../reset-password/#access_token=...&refresh_token=...&type=recovery
-  try {
-    const fragment = window.location.hash.slice(1);
-    if (fragment) {
-      const params = new URLSearchParams(fragment);
-      const access = params.get('access_token');
-      if (access) return access;
-      const escaped = params.get('_escaped_fragment_');
-      return escaped ?? null;
-    }
-  } catch {
+  if (!supabaseUrl || !supabaseAnonKey) {
     return null;
   }
 
-  return null;
+  return createClient(supabaseUrl, supabaseAnonKey);
 }
+
+async function readRecoveryTokens(): Promise<{ access_token: string; refresh_token: string } | null> {
+  if (typeof window === 'undefined') return null;
+  const fragment = window.location.hash.slice(1);
+
+  if (!fragment) {
+    return null;
+  }
+
+  const params = new URLSearchParams(fragment);
+  const access_token = params.get('access_token');
+  const refresh_token = params.get('refresh_token');
+
+  if (!access_token || !refresh_token) {
+    return null;
+  }
+
+  return { access_token, refresh_token };
+}
+
+function stripRecoveryTokensFromUrl(): void {
+    if (typeof window === 'undefined') return;
+    const { search, hash } = window.location;
+    if (!search && !hash) return;
+    try {
+      // Remove token from query string
+      const cleanSearch = search.replace(/token=[^&]*/g, '').replace(/&+$/, '');
+      // Remove access_token, refresh_token, type from fragment
+      const cleanHash = hash
+        .replace(/access_token=[^&]*&?/g, '')
+        .replace(/refresh_token=[^&]*&?/g, '')
+        .replace(/type=[^&]*&?/g, '')
+        .replace(/&+$/, '');
+      // Drop the leading '#' if nothing remains in the fragment
+      const finalHash = cleanHash === '#' || cleanHash === '' ? '' : cleanHash;
+      window.history.replaceState({}, document.title, window.location.pathname + cleanSearch + finalHash);
+    } catch {
+      // ignore history errors
+    }
+  }
 
 export default function ResetPasswordPage() {
   const navigate = useNavigate();
@@ -46,88 +72,57 @@ export default function ResetPasswordPage() {
   useEffect(() => {
     let mounted = true;
 
-    const check = async () => {
+    const establishRecoverySession = async () => {
       try {
-        const status = await fetch('/api/auth/status', {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          credentials: 'include',
-        }).then((res) => res.json());
-
-        if (!mounted) return;
-
-        if (status.mode !== 'supabase') {
+        const supabase = getSupabaseBrowserClient();
+        if (!supabase) {
           setMode('error');
-          setError('Password reset is only available when Supabase Authentication is configured.');
+          setError('Password reset requires Supabase Authentication to be configured in your environment.');
           return;
         }
 
-        const token = await readRecoveryToken();
-        if (!token) {
+        const tokens = await readRecoveryTokens();
+        if (!tokens) {
           setMode('error');
-          setError('No recovery token was found in this link.');
+          setError('No recovery token was found in this link. Make sure you opened the full recovery link.');
           return;
         }
 
-        // Validate the token immediately; keep the page in "enter" only if it is usable.
-        try {
-          const validate = await fetch('/api/auth/reset-password', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ token, newPassword: 'x'.repeat(8), confirmPassword: 'x'.repeat(8) }),
-          });
+        const { data, error: setSessionError } = await supabase.auth.setSession({ access_token: tokens.access_token, refresh_token: tokens.refresh_token });
 
-          if (!validate.ok) {
-            const body = await validate.json().catch(() => ({}));
-            const serverError = typeof body?.error === 'string' ? body.error : 'Invalid or expired recovery link.';
-
-            if (serverError.includes('expired')) {
-              setMode('error');
-              setError('This recovery link has expired. Request a new one.');
-              return;
-            }
-            if (serverError.includes('invalid') || serverError.includes('already been used')) {
-              setMode('error');
-              setError('This recovery link is invalid or has already been used.');
-              return;
-            }
-
-            setMode('error');
-            setError(serverError);
-            return;
+        if (setSessionError || !data?.session) {
+          let message = 'Invalid or expired recovery link.';
+          if (setSessionError?.message?.includes?.('expired')) {
+            message = 'This recovery link has expired. Please request a new one.';
+          } else if (setSessionError?.message?.includes?.('invalid') || setSessionError?.message?.includes?.('already')) {
+            message = 'This recovery link is invalid or has already been used.';
           }
-        } catch {
-          // If validation fails due to network, still let the user type the password;
-          // the real submit will surface the same error.
+          setMode('error');
+          setError(message);
+          return;
+        }
+
+        // Successfully established the recovery session. Strip the tokens from the URL.
+        stripRecoveryTokensFromUrl();
+
+        if (data.user) {
+          setEmail(data.user.email || '');
         }
 
         setMode('enter');
-      } catch {
+      } catch (err) {
         if (mounted) {
           setMode('error');
-          setError('Could not reach the server. Please check your connection and try again.');
+          setError('Could not establish the recovery session. Please check your connection and try again.');
         }
       }
     };
 
-    check();
+    establishRecoverySession();
     return () => {
       mounted = false;
     };
   }, []);
-
-  const stripRecoveryTokensFromUrl = (): void => {
-    if (typeof window === 'undefined') return;
-    if (!window.location.search && !window.location.hash) return;
-    try {
-      const search = window.location.search.replace(/token=[^&]*/g, '').replace(/&+$/, '');
-      const hash = window.location.hash.replace(/access_token[^&]*&?/g, '').replace(/refresh_token[^&]*&?/g, '').replace(/type=[^&]*&?/g, '').replace(/&+$/, '');
-      window.history.replaceState({}, document.title, window.location.pathname + search + hash);
-    } catch {
-      // ignore history errors
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,18 +139,17 @@ export default function ResetPasswordPage() {
     setError('');
 
     try {
-      const token = await readRecoveryToken();
-      const res = await fetch('/api/auth/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ token: token ?? '', newPassword, confirmPassword }),
-      });
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) {
+        setError('Password reset requires Supabase Authentication to be configured.');
+        toast('error', 'Password update failed', 'Supabase is not configured.');
+        return;
+      }
 
-      const body = await res.json().catch(() => ({}));
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
 
-      if (!res.ok) {
-        const msg = typeof body?.error === 'string' ? body.error : 'Password update failed.';
+      if (updateError) {
+        const msg = updateError.message || 'Password update failed.';
         setError(msg);
         toast('error', 'Password update failed', msg);
         return;
@@ -163,7 +157,6 @@ export default function ResetPasswordPage() {
 
       setMode('success');
       toast('success', 'Password updated', 'You can now sign in with your new password.');
-      stripRecoveryTokensFromUrl();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Password update failed.';
       setError(msg);
@@ -227,7 +220,7 @@ export default function ResetPasswordPage() {
               <h1 className="font-display text-lg font-semibold text-white">Choose a New Password</h1>
             </div>
             <p className="text-xs text-[#A1A1AA] mb-5 leading-relaxed">
-              Enter a new password for your administrator account. It must be at least 8 characters.
+              Enter a new password for your account. It must be at least 8 characters.
             </p>
 
             {error && (
@@ -285,7 +278,7 @@ export default function ResetPasswordPage() {
               <h1 className="font-display text-xl font-bold text-white">Password Updated</h1>
             </div>
             <p className="text-sm text-[#A1A1AA] leading-relaxed">
-              Your administrator password has been changed. You can now sign in with your new password.
+              Your password has been changed. You can now sign in with your new password.
             </p>
             <button
               type="button"
