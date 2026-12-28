@@ -478,12 +478,14 @@ export function createApp(): express.Express {
           process.env.SUPABASE_SERVICE_ROLE_KEY!,
         );
 
-        // Build the redirect URL for the recovery email.
-        // Prefer an explicit override, fall back to APP_URL, then the hardcoded production domain.
+        // Recovery redirect URL precedence:
+        //   1. RECOVERY_REDIRECT_URL (explicit override)
+        //   2. APP_URL
+        //   3. Hardcoded production domain
         const redirectTo =
           (process.env.RECOVERY_REDIRECT_URL || '').trim() ||
           (process.env.APP_URL || '').trim() ||
-          'https://mufasa-gym.vercel.app';
+          'https://mufasa-gym.vercel.app/reset-password';
 
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
           redirectTo,
@@ -535,9 +537,17 @@ export function createApp(): express.Express {
           process.env.SUPABASE_SERVICE_ROLE_KEY!,
         );
 
-        // Validate the recovery token and exchange it for a session.
-        // The token from the URL is the full access_token from the recovery session.
-        // Use getUser to verify it instead of verifyOtp (which needs phone for mobile OTP).
+        // Validate the recovery token. The client sends the bare access_token from the
+        // recovery session (read from ?token= or the #_=... fragment). Use getUser to
+        // verify it instead of verifyOtp (which needs a phone for mobile OTP).
+
+        // Reject obviously-malformed input before it reaches getUser. Supabase access
+        // tokens are JWT-like strings; very short or non-string values are not real tokens.
+        if (typeof token !== 'string' || token.length < 20) {
+          res.status(400).json({ error: 'This recovery link is invalid or has already been used.' });
+          return;
+        }
+
         const { data: tokenData, error: tokenError } = await supabase.auth.getUser(token);
 
         if (tokenError || !tokenData?.user) {

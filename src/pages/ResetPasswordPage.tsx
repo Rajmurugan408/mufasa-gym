@@ -1,50 +1,108 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Loader2, Lock, AlertCircle, ArrowLeft } from 'lucide-react';
-import { InputField, inputClass, PageSkeleton } from '../components/BrandUI.tsx';
+import { InputField, inputClass } from '../components/BrandUI.tsx';
 import { useToast } from '../context/ToastContext.tsx';
-import { apiRequest } from '../lib/api.ts';
+
+async function readRecoveryToken(): Promise<string | null> {
+  const url = typeof window !== 'undefined' ? window.location.href : '';
+  const rawToken = new URLSearchParams(window.location.search).get('token');
+
+  if (rawToken) {
+    return rawToken;
+  }
+
+  // Supabase recovery links can arrive as a URL fragment:
+  //   https://.../reset-password/#_=                  (trivial)
+  //   https://.../reset-password/?_escaped_fragment_= (SSR fallback)
+  //   https://.../reset-password/#access_token=...&refresh_token=...&type=recovery
+  try {
+    const fragment = window.location.hash.slice(1);
+    if (fragment) {
+      const params = new URLSearchParams(fragment);
+      const access = params.get('access_token');
+      if (access) return access;
+      const escaped = params.get('_escaped_fragment_');
+      return escaped ?? null;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
 
 export default function ResetPasswordPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const { toast } = useToast();
 
   const [mode, setMode] = useState<'loading' | 'enter' | 'success' | 'error'>('loading');
-  const [token, setToken] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  // Recover the token from the URL query string on mount.
-  useEffect(() => {
-    const raw = searchParams.get('token') ?? '';
-    if (raw) {
-      setToken(raw);
-    }
-  }, [searchParams]);
-
-  // Detect whether Supabase auth is configured by calling the status endpoint.
   useEffect(() => {
     let mounted = true;
+
     const check = async () => {
       try {
-        const status = await apiRequest<{ mode: string }>('/api/auth/status');
-        if (mounted) {
-          if (status.mode !== 'supabase') {
-            setMode('error');
-            setError('Password reset is only available when Supabase Authentication is configured.');
-          } else {
-            if (token) {
-              setMode('enter');
-            } else {
-              setMode('error');
-              setError('No recovery token was found in this link.');
-            }
-          }
+        const status = await fetch('/api/auth/status', {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          credentials: 'include',
+        }).then((res) => res.json());
+
+        if (!mounted) return;
+
+        if (status.mode !== 'supabase') {
+          setMode('error');
+          setError('Password reset is only available when Supabase Authentication is configured.');
+          return;
         }
+
+        const token = await readRecoveryToken();
+        if (!token) {
+          setMode('error');
+          setError('No recovery token was found in this link.');
+          return;
+        }
+
+        // Validate the token immediately; keep the page in "enter" only if it is usable.
+        try {
+          const validate = await fetch('/api/auth/reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ token, newPassword: 'x'.repeat(8), confirmPassword: 'x'.repeat(8) }),
+          });
+
+          if (!validate.ok) {
+            const body = await validate.json().catch(() => ({}));
+            const serverError = typeof body?.error === 'string' ? body.error : 'Invalid or expired recovery link.';
+
+            if (serverError.includes('expired')) {
+              setMode('error');
+              setError('This recovery link has expired. Request a new one.');
+              return;
+            }
+            if (serverError.includes('invalid') || serverError.includes('already been used')) {
+              setMode('error');
+              setError('This recovery link is invalid or has already been used.');
+              return;
+            }
+
+            setMode('error');
+            setError(serverError);
+            return;
+          }
+        } catch {
+          // If validation fails due to network, still let the user type the password;
+          // the real submit will surface the same error.
+        }
+
+        setMode('enter');
       } catch {
         if (mounted) {
           setMode('error');
@@ -52,18 +110,27 @@ export default function ResetPasswordPage() {
         }
       }
     };
+
     check();
     return () => {
       mounted = false;
     };
-  }, [token]);
+  }, []);
+
+  const stripRecoveryTokensFromUrl = (): void => {
+    if (typeof window === 'undefined') return;
+    if (!window.location.search && !window.location.hash) return;
+    try {
+      const search = window.location.search.replace(/token=[^&]*/g, '').replace(/&+$/, '');
+      const hash = window.location.hash.replace(/access_token[^&]*&?/g, '').replace(/refresh_token[^&]*&?/g, '').replace(/type=[^&]*&?/g, '').replace(/&+$/, '');
+      window.history.replaceState({}, document.title, window.location.pathname + search + hash);
+    } catch {
+      // ignore history errors
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) {
-      setError('No recovery token. Please open the recovery link again.');
-      return;
-    }
     if (newPassword.length < 8) {
       toast('error', 'New password must be at least 8 characters');
       return;
@@ -75,13 +142,28 @@ export default function ResetPasswordPage() {
 
     setSubmitting(true);
     setError('');
+
     try {
-      await apiRequest('/api/auth/reset-password', {
+      const token = await readRecoveryToken();
+      const res = await fetch('/api/auth/reset-password', {
         method: 'POST',
-        body: JSON.stringify({ token, newPassword, confirmPassword }),
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ token: token ?? '', newPassword, confirmPassword }),
       });
+
+      const body = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const msg = typeof body?.error === 'string' ? body.error : 'Password update failed.';
+        setError(msg);
+        toast('error', 'Password update failed', msg);
+        return;
+      }
+
       setMode('success');
       toast('success', 'Password updated', 'You can now sign in with your new password.');
+      stripRecoveryTokensFromUrl();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Password update failed.';
       setError(msg);

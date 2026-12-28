@@ -5,6 +5,92 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { InputField, inputClass, SafeImage } from '../components/BrandUI.tsx';
 
+function ForgotPasswordForm() {
+  const navigate = useNavigate();
+  const { toast } = useToast();
+
+  const [email, setEmail] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim()) {
+      setError('Enter the email address you used to sign in.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      setSent(true);
+      toast('success', 'Recovery email sent', 'If that address is registered, a reset link has been sent.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send recovery email.';
+      setError(msg);
+      toast('error', 'Recovery failed', msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (sent) {
+    return (
+      <div className="rounded-2xl bg-[#151518] border border-white/[0.08] p-6 text-center">
+        <div className="flex items-center justify-center gap-2 mb-2">
+          <Shield className="w-4 h-4 text-emerald-400" />
+          <h1 className="font-display text-base font-semibold text-white">Check your inbox</h1>
+        </div>
+        <p className="text-xs text-[#A1A1AA] leading-relaxed mb-4">
+          If an account exists for <span className="text-zinc-300 font-medium">{email}</span>, we sent a password recovery link to that address.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/login', { replace: true })}
+          className="w-full h-11 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors"
+        >
+          Back to Sign In
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <InputField label="Email Address" required>
+        <input
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="owner@mufsagym.com"
+          className={inputClass}
+        />
+      </InputField>
+
+      {error && (
+        <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-3.5 py-2.5 text-xs text-rose-300">
+          {error}
+        </div>
+      )}
+
+      <button
+        type="submit"
+        disabled={submitting}
+        className="w-full h-11 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] disabled:opacity-60 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors"
+      >
+        {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+        {submitting ? 'Sending...' : 'Send Recovery Link'}
+      </button>
+    </form>
+  );
+}
+
 export default function LoginPage() {
   const { admin, authStatus, loading, login, setupOwner } = useAuth();
   const navigate = useNavigate();
@@ -198,12 +284,12 @@ export default function LoginPage() {
               {!isSetup && (
                 <div className="pt-2 text-center">
                   {authStatus?.mode === 'supabase' ? (
-                    <Link
-                      to="/reset-password"
-                      className="text-xs text-[#A78BFA] hover:text-white transition-colors"
-                    >
-                      Forgot password?
-                    </Link>
+                    <div className="mt-3 rounded-2xl bg-[#151518] border border-white/[0.08] p-5 text-left">
+                      <p className="text-xs text-[#A1A1AA] mb-3 leading-relaxed">
+                        Enter the email address you use to sign in, and we will send you a link to reset your password.
+                      </p>
+                      <ForgotPasswordForm />
+                    </div>
                   ) : (
                     <button
                       type="button"
