@@ -30,6 +30,7 @@ import { formatDateIST, formatINR } from '../../lib/gymLogic.ts';
 import { exportFullWorkbook } from '../../lib/exports.ts';
 import { PageSkeleton, RegistrationStatusLabel } from '../../components/BrandUI.tsx';
 import { WhatsAppConnectionCard } from '../../components/whatsapp/WhatsAppConnectionCard.tsx';
+import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
 
 const CHART_COLORS = ['#8B5CF6', '#6D28D9', '#A78BFA', '#4C1D95', '#C4B5FD'];
@@ -42,6 +43,8 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
+  const { logout } = useAuth();
+  const [needsLogin, setNeedsLogin] = useState(false);
   const [failure, setFailure] = useState('');
   const active = useRef<AbortController | null>(null);
 
@@ -52,6 +55,7 @@ export default function DashboardPage() {
     const { signal } = request;
     const timer = window.setTimeout(() => request.abort(), 25000);
     setLoading(true);
+    setNeedsLogin(false);
     setFailure('');
     try {
       const result = await apiRequest<DashboardSummary>('/api/admin/dashboard', { signal });
@@ -65,6 +69,7 @@ export default function DashboardPage() {
       if (active.current !== request) return;
       const status = error instanceof ApiError ? error.status : undefined;
       if (status === 401 || status === 403) {
+        setNeedsLogin(true);
         setData(null);
         setWaOverview(null);
         setFailure(`Admin access unavailable (HTTP ${status}). Please sign in again.`);
@@ -117,6 +122,10 @@ export default function DashboardPage() {
   const errorPanel = (
     <div role="alert" className="rounded-xl border border-rose-400/40 bg-[#151518] p-5 text-white">
       <p>{failure || 'Dashboard unavailable.'}</p>
+      {needsLogin && (
+        <button type="button" className="mt-4 mr-3 rounded-lg bg-white px-5 py-3 text-black"
+          onClick={() => void logout()}>Sign in again</button>
+      )}
       {data && <p className="mt-2 text-sm">Showing the last successful update.</p>}
       <button type="button" className="mt-4 rounded-lg bg-violet-600 px-5 py-3"
         onClick={() => void load()}>Retry</button>
