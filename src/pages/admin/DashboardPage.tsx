@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import type { DashboardSummary, WhatsAppOverviewPayload } from '../../types/gym.ts';
 import type { AdminOutletContext } from '../../components/AdminLayout.tsx';
-import { apiRequest } from '../../lib/api.ts';
+import { ApiError, apiRequest } from '../../lib/api.ts';
 import { formatDateIST, formatINR } from '../../lib/gymLogic.ts';
 import { exportFullWorkbook } from '../../lib/exports.ts';
 import { PageSkeleton, RegistrationStatusLabel } from '../../components/BrandUI.tsx';
@@ -42,23 +42,61 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
+  const [failure, setFailure] = useState('');
+  const active = useRef<AbortController | null>(null);
+
   const load = useCallback(async () => {
+    active.current?.abort();
+    const request = new AbortController();
+    active.current = request;
+    const { signal } = request;
+    const timer = window.setTimeout(() => request.abort(), 25000);
+    setLoading(true);
+    setFailure('');
     try {
-      const [res, wa] = await Promise.all([
-        apiRequest<DashboardSummary>('/api/admin/dashboard'),
-        apiRequest<WhatsAppOverviewPayload>('/api/admin/whatsapp/overview').catch(() => null),
-      ]);
-      setData(res);
-      setWaOverview(wa);
-    } catch {
-      toast('error', 'Failed to load dashboard metrics');
+      const result = await apiRequest<DashboardSummary>('/api/admin/dashboard', { signal });
+      if (active.current !== request) return;
+      if (!result?.stats || !result.charts) {
+        setFailure('Unexpected dashboard response. Please retry.');
+        return;
+      }
+      setData(result);
+    } catch (error) {
+      if (active.current !== request) return;
+      const status = error instanceof ApiError ? error.status : undefined;
+      if (status === 401 || status === 403) {
+        setData(null);
+        setWaOverview(null);
+        setFailure(`Admin access unavailable (HTTP ${status}). Please sign in again.`);
+      } else {
+        setFailure(signal.aborted ? 'Dashboard timed out after 25 seconds.'
+          : status ? `Dashboard request failed (HTTP ${status}).`
+          : 'Cannot reach the dashboard. Check your connection.');
+      }
+      return;
     } finally {
-      setLoading(false);
+      window.clearTimeout(timer);
+      if (active.current === request) setLoading(false);
     }
-  }, [toast]);
+
+    // Keep optional WhatsApp data off the critical path.
+    const waTimer = window.setTimeout(() => request.abort(), 15000);
+    try {
+      const wa = await apiRequest<WhatsAppOverviewPayload>('/api/admin/whatsapp/overview', { signal });
+      if (active.current === request) setWaOverview(wa);
+    } catch {
+      if (active.current === request) setWaOverview(null);
+    } finally {
+      window.clearTimeout(waTimer);
+    }
+  }, []);
 
   useEffect(() => {
     void load();
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
   }, [load, realtimeTick]);
 
   const handleQuickExport = async () => {
@@ -76,9 +114,15 @@ export default function DashboardPage() {
     }
   };
 
-  if (loading || !data) {
-    return <PageSkeleton rows={5} />;
-  }
+  const errorPanel = (
+    <div role="alert" className="rounded-xl border border-rose-400/40 bg-[#151518] p-5 text-white">
+      <p>{failure || 'Dashboard unavailable.'}</p>
+      {data && <p className="mt-2 text-sm">Showing the last successful update.</p>}
+      <button type="button" className="mt-4 rounded-lg bg-violet-600 px-5 py-3"
+        onClick={() => void load()}>Retry</button>
+    </div>
+  );
+  if (!data) return loading ? <PageSkeleton rows={5} /> : errorPanel;
 
   const { stats, charts } = data;
 
@@ -106,6 +150,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {failure && errorPanel}
       {/* Quick Actions Strip */}
       <div className="flex flex-wrap items-center gap-2.5">
         {quickActions.map((qa) => {
