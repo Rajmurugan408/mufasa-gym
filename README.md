@@ -32,24 +32,30 @@ A full-stack Gym Membership Management System featuring a mobile-first QR custom
 
 ## Database & Persistence Modes
 
-### Mode A: Production Supabase PostgreSQL (Recommended for Deployment)
+### Mode A: Production Supabase PostgreSQL (Required for Vercel)
+On Vercel the filesystem is read-only, so local JSON persistence cannot work. Set the Supabase variables below and the server reads/writes all data directly in Supabase PostgreSQL. If Supabase is configured, the server never falls back to memory or the local JSON file; a failed write returns an error.
+
 1. Create a free Supabase project at [supabase.com](https://supabase.com).
-2. Open the **SQL Editor** in Supabase and run `/supabase/migrations/0001_mufsa_gym_schema.sql`.
-   - Creates all 11 tables (`admin_profiles`, `registrations`, `members`, `membership_plans`, `memberships`, `payments`, `attendance`, `fitness_progress`, `notifications`, `gym_settings`, `audit_logs`), RLS policies, Storage bucket `member-photos`, Realtime publication, and `approve_registration_atomic`.
-3. Deploy the Edge Function:
-   ```bash
-   supabase functions deploy submit-registration
-   ```
-4. Create your owner account in **Supabase Authentication → Users** (disable public signups), then insert its `id` and `email` into `public.admin_profiles` with role `'owner'`.
-5. Set these environment variables in your host (or `.env`):
+2. Open the **SQL Editor** in Supabase and run these migrations in order (they are safe and non-destructive):
+   - `/supabase/migrations/0001_mufsa_gym_schema.sql`
+   - `/supabase/migrations/0002_whatsapp_automation.sql`
+   - `/supabase/migrations/0003_production_persistence.sql`
+3. Create your owner account in **Supabase Authentication → Users** (disable public signups), then insert its `id` and `email` into `public.admin_profiles` with role `'owner'`.
+4. Set these environment variables in Vercel (Project → Settings → Environment Variables):
+   - `SUPABASE_URL` (server-side)
+   - `SUPABASE_SERVICE_ROLE_KEY` (server-side only — never prefix with `VITE_`)
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-   - `SUPABASE_URL`
-   - `SUPABASE_SERVICE_ROLE_KEY` (server-side only — never expose in frontend code)
-   - `APP_URL` (your deployed HTTPS domain for production QR codes)
+   - `VITE_PUBLIC_SITE_URL` (permanent production domain for QR codes)
+   - `APP_URL` (same permanent production domain)
+5. Optional: migrate existing local JSON data to Supabase without deleting rows:
+   ```bash
+   node scripts/migrate-json-to-supabase.mjs
+   ```
+   This script upserts existing records by primary key and does not delete or reset any table.
 
 ### Mode B: Local / Preview Server-Backed Persistent Mode
-When Supabase environment variables are not set, the built-in Express server (`server.ts`) persists all records atomically to `data/mufsa-gym-store.json` (never `localStorage`), broadcasts live updates over Server-Sent Events (`/api/events`), and secures passwords using `crypto.scrypt`. On first visit to `/login`, claim your owner admin account using the inline setup form (or set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in your environment).
+When Supabase environment variables are not set, the built-in Express server (`server.ts`) persists all records atomically to `data/mufsa-gym-store.json` (never `localStorage`), broadcasts live updates over Server-Sent Events (`/api/events`), and secures passwords using `crypto.scrypt`. On first visit to `/login`, claim your owner admin account using the inline setup form (or set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in your environment). Use this mode for local development only, not for Vercel production.
 
 ---
 
@@ -77,7 +83,8 @@ npm run build
 
 1. Push this repository to GitHub.
 2. Import the project in Vercel.
-3. Configure environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `APP_URL`, `VITE_PUBLIC_SITE_URL`).
+3. Configure environment variables in Vercel: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `APP_URL`, `VITE_PUBLIC_SITE_URL`.
+   - `SUPABASE_SERVICE_ROLE_KEY` is used only on the server. Never prefix it with `VITE_`.
    - Set `VITE_PUBLIC_SITE_URL` to your permanent production domain (e.g. `https://your-gym-domain.vercel.app`), never to a preview or branch deployment URL.
 4. Deploy — `vercel.json` is pre-configured for SPA client routing.
 

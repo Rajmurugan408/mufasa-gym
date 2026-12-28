@@ -151,12 +151,12 @@ export function createApp(): express.Express {
   // PUBLIC ROUTES (No admin auth required, strictly scoped data)
   // ---------------------------------------------------------------------------
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
     res.json({ ok: true, mode: isSupabaseServerConfigured() ? 'supabase' : 'server' });
   });
 
-  app.get('/api/public/config', (_req, res) => {
-    const state = loadState();
+  app.get('/api/public/config', async (_req, res) => {
+    const state = await loadState();
     const activePlans = state.membershipPlans
       .filter((p) => p.isActive)
       .sort((a, b) => a.durationMonths - b.durationMonths || a.price - b.price);
@@ -337,13 +337,14 @@ export function createApp(): express.Express {
   // AUTH ROUTES
   // ---------------------------------------------------------------------------
 
-  app.get('/api/auth/status', (_req, res) => {
-    const state = loadState();
+  app.get('/api/auth/status', async (_req, res) => {
+    const state = await loadState();
     const supabaseConfigured = isSupabaseServerConfigured();
+    const needsSetup = await needsInitialAdminSetup();
     res.json({
       mode: supabaseConfigured ? 'supabase' : 'server',
-      needsSetup: needsInitialAdminSetup(),
-      configured: !needsInitialAdminSetup(),
+      needsSetup,
+      configured: !needsSetup,
       supabaseConfigured,
       gymName: state.settings.gymName,
     });
@@ -395,12 +396,12 @@ export function createApp(): express.Express {
     },
   );
 
-  app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {
+  app.post('/api/auth/logout', async (req: AuthedRequest, res: Response) => {
     clearAuthCookie(res);
     res.json({ ok: true });
   });
 
-  app.get('/api/auth/me', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.get('/api/auth/me', requireAdmin, async (req: AuthedRequest, res: Response) => {
     res.json({ admin: req.admin });
   });
 
@@ -471,13 +472,13 @@ export function createApp(): express.Express {
   // PROTECTED ADMIN ROUTES
   // ---------------------------------------------------------------------------
 
-  app.get('/api/admin/dashboard', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/dashboard', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json(buildDashboardSummary(state));
   });
 
-  app.get('/api/admin/notifications', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/notifications', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({ notifications: state.notifications.slice(0, 40) });
   });
 
@@ -489,8 +490,8 @@ export function createApp(): express.Express {
   });
 
   // --- REGISTRATIONS ---
-  app.get('/api/admin/registrations', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/registrations', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({
       registrations: [...state.registrations].sort((a, b) =>
         b.submittedAt.localeCompare(a.submittedAt),
@@ -750,13 +751,27 @@ export function createApp(): express.Express {
   });
 
   // --- MEMBERS ---
-  app.get('/api/admin/members', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
-    res.json({ members: buildMemberDirectoryRows(state) });
+  app.get('/api/admin/members', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const state = await loadState();
+    const all = buildMemberDirectoryRows(state);
+    const page = Number(req.query.page);
+    const rawSize = Number(req.query.pageSize);
+    if (Number.isFinite(page) && page > 0) {
+      const pageSize = Number.isFinite(rawSize) && rawSize > 0 ? Math.min(200, Math.floor(rawSize)) : 50;
+      const start = (Math.floor(page) - 1) * pageSize;
+      res.json({
+        members: all.slice(start, start + pageSize),
+        total: all.length,
+        page: Math.floor(page),
+        pageSize,
+      });
+      return;
+    }
+    res.json({ members: all });
   });
 
-  app.get('/api/admin/members/:id', requireAdmin, (req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/members/:id', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     const detail = buildMemberDetail(state, String(req.params.id));
     if (!detail) {
       res.status(404).json({ error: 'Member not found.' });
@@ -1306,8 +1321,8 @@ export function createApp(): express.Express {
   });
 
   // --- MEMBERSHIP PLANS ---
-  app.get('/api/admin/plans', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/plans', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({
       plans: [...state.membershipPlans].sort((a, b) => a.durationMonths - b.durationMonths),
     });
@@ -1365,8 +1380,8 @@ export function createApp(): express.Express {
   });
 
   // --- PAYMENTS ---
-  app.get('/api/admin/payments', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/payments', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     const today = getTodayIST();
     const currentMonth = today.slice(0, 7);
     const currentYear = today.slice(0, 4);
@@ -1472,8 +1487,8 @@ export function createApp(): express.Express {
   });
 
   // --- ATTENDANCE ---
-  app.get('/api/admin/attendance', requireAdmin, (req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/attendance', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     const dateFilter = String(req.query.date || '');
     const records = dateFilter
       ? state.attendance.filter((a) => a.date === dateFilter)
@@ -1543,8 +1558,8 @@ export function createApp(): express.Express {
   });
 
   // --- EXPIRY & REMINDERS ---
-  app.get('/api/admin/expiry', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/expiry', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({
       ...getExpiryBuckets(state),
       reminderTemplate: state.settings.reminderTemplate,
@@ -1553,8 +1568,8 @@ export function createApp(): express.Express {
   });
 
   // --- REPORTS FULL SNAPSHOT ---
-  app.get('/api/admin/reports/snapshot', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/reports/snapshot', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({
       members: buildMemberDirectoryRows(state),
       registrations: state.registrations,
@@ -1567,8 +1582,8 @@ export function createApp(): express.Express {
   });
 
   // --- SETTINGS ---
-  app.get('/api/admin/settings', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/settings', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({ settings: state.settings });
   });
 
@@ -1631,11 +1646,11 @@ export function createApp(): express.Express {
   );
 
   // Official Meta WhatsApp Webhook Verification (GET)
-  app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
+  app.get('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
     const mode = String(req.query['hub.mode'] || '');
     const token = String(req.query['hub.verify_token'] || '');
     const challenge = String(req.query['hub.challenge'] || '');
-    const state = loadState();
+    const state = await loadState();
     const { token: verifyToken } = getEffectiveWebhookVerifyToken(state.whatsappWebhookVerifyToken);
 
     if (
@@ -1695,14 +1710,14 @@ export function createApp(): express.Express {
   });
 
   // Admin: Overview (stats, connection, env readiness, upcoming reminders, recent logs)
-  app.get('/api/admin/whatsapp/overview', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/whatsapp/overview', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json(buildWhatsAppOverview(state));
   });
 
   // Admin: Safe connection config (NEVER returns access tokens or app secrets)
-  app.get('/api/admin/whatsapp/connection', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/whatsapp/connection', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     syncEnvConnectionStatus(state);
     res.json({
       connection: state.whatsappConnection,
@@ -1893,7 +1908,7 @@ export function createApp(): express.Express {
       return;
     }
 
-    const state = loadState();
+    const state = await loadState();
     const creds = resolveMetaCredentials(
       state.whatsappConnection.phoneNumberId,
       state.whatsappConnection.wabaId,
@@ -1999,8 +2014,8 @@ export function createApp(): express.Express {
   });
 
   // Admin: Templates CRUD + Reset + Submit to Meta + Sync status
-  app.get('/api/admin/whatsapp/templates', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/whatsapp/templates', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({ templates: state.whatsappTemplates });
   });
 
@@ -2067,7 +2082,7 @@ export function createApp(): express.Express {
 
   app.post('/api/admin/whatsapp/templates/:id/submit', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const id = String(req.params.id);
-    const state = loadState();
+    const state = await loadState();
     const tpl = state.whatsappTemplates.find((t) => t.id === id);
     if (!tpl) {
       res.status(404).json({ error: 'Template not found.' });
@@ -2128,7 +2143,7 @@ export function createApp(): express.Express {
 
   app.post('/api/admin/whatsapp/templates/:id/sync', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const id = String(req.params.id);
-    const state = loadState();
+    const state = await loadState();
     const tpl = state.whatsappTemplates.find((t) => t.id === id);
     if (!tpl) {
       res.status(404).json({ error: 'Template not found.' });
@@ -2182,8 +2197,8 @@ export function createApp(): express.Express {
   });
 
   // Admin: Automation Settings
-  app.get('/api/admin/whatsapp/settings', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/whatsapp/settings', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({ settings: state.whatsappSettings });
   });
 
@@ -2240,8 +2255,8 @@ export function createApp(): express.Express {
   });
 
   // Admin: Manual WhatsApp Mode recipients with auto-filled wa.me click-to-chat links
-  app.get('/api/admin/whatsapp/manual-recipients', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/whatsapp/manual-recipients', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     res.json({ recipients: buildManualRecipients(state) });
   });
 
@@ -2267,8 +2282,8 @@ export function createApp(): express.Express {
   });
 
   // Admin: Message History & Queue Actions
-  app.get('/api/admin/whatsapp/messages', requireAdmin, (req: AuthedRequest, res: Response) => {
-    const state = loadState();
+  app.get('/api/admin/whatsapp/messages', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const state = await loadState();
     const search = String(req.query.search || '').trim().toLowerCase();
     const statusFilter = String(req.query.status || 'ALL').toLowerCase();
     const dateFilter = String(req.query.date || '').trim();
@@ -2513,7 +2528,7 @@ export function createApp(): express.Express {
   });
 
   // Unknown API route handler
-  app.use('/api/*', (_req, res) => {
+  app.use('/api/*', async (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
@@ -2538,28 +2553,32 @@ async function startServer() {
     app.use(vite.middlewares);
   } else if (fs.existsSync(distPath)) {
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get('*', async (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
   // Lightweight background scheduler (runs every 60s when server stays alive)
   // For serverless production (Vercel/closed laptop), use Supabase Cron -> process-whatsapp-queue.
-  setInterval(() => {
-    const state = loadState();
-    const hasDue =
-      state.whatsappSettings.automationEnabled &&
-      (state.whatsappQueue.some((q) => (q.status === 'pending' || q.status === 'scheduled') && q.scheduledFor <= new Date().toISOString()) ||
-        state.whatsappSettings.feesReminderEnabled);
-    if (!hasDue) return;
-    void withWriteLock((s) => processWhatsAppQueue(s)).then(
-      (r) => {
-        if (r.sent > 0 || r.failed > 0 || r.cancelled > 0) {
-          broadcastEvent('whatsapp.updated', r);
-        }
-      },
-      () => {},
-    );
+  setInterval(async () => {
+    try {
+      const state = await loadState();
+      const hasDue =
+        state.whatsappSettings.automationEnabled &&
+        (state.whatsappQueue.some((q) => (q.status === 'pending' || q.status === 'scheduled') && q.scheduledFor <= new Date().toISOString()) ||
+          state.whatsappSettings.feesReminderEnabled);
+      if (!hasDue) return;
+      void withWriteLock((s) => processWhatsAppQueue(s)).then(
+        (r) => {
+          if (r.sent > 0 || r.failed > 0 || r.cancelled > 0) {
+            broadcastEvent('whatsapp.updated', r);
+          }
+        },
+        () => {},
+      );
+    } catch {
+      // ignore scheduler errors
+    }
   }, 60_000).unref();
 
   const port = Number(process.env.PORT) || 3000;

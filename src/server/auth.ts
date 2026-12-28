@@ -75,10 +75,10 @@ export function getEnvAdminConfig(): { email: string; password: string } | null 
   return { email, password };
 }
 
-export function needsInitialAdminSetup(): boolean {
+export async function needsInitialAdminSetup(): Promise<boolean> {
   if (isSupabaseServerConfigured()) return false;
   if (getEnvAdminConfig()) return false;
-  const state = loadState();
+  const state = await loadState();
   return state.adminCredentials.length === 0;
 }
 
@@ -181,7 +181,7 @@ export async function authenticateAdminCredentials(
     return null;
   }
 
-  const state = loadState();
+  const state = await loadState();
   const match = state.adminCredentials.find((a) => a.email === normalizedEmail);
   if (!match) return null;
   if (!verifyPassword(password, match.passwordSalt, match.passwordHash)) return null;
