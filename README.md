@@ -77,8 +77,17 @@ npm run build
 
 1. Push this repository to GitHub.
 2. Import the project in Vercel.
-3. Configure environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `APP_URL`).
+3. Configure environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `APP_URL`, `VITE_PUBLIC_SITE_URL`).
+   - Set `VITE_PUBLIC_SITE_URL` to your permanent production domain (e.g. `https://your-gym-domain.vercel.app`), never to a preview or branch deployment URL.
 4. Deploy — `vercel.json` is pre-configured for SPA client routing.
+
+⚠️ **Vercel Deployment Protection**: If Vercel's Deployment Protection blocks your public `/register` route, you must:
+1. Go to your Vercel Project → Settings → Protection tab
+2. Add an exception for `GET /register` and `POST /api/registrations/public`
+3. Ensure 'Protect deployment branches' does not block your production branch
+4. Alternatively, disable Deployment Protection temporarily during initial setup, then re-enable and add the routes to the exception list.
+
+Without this exception, Vercel may return a 401 or redirect to an auth page when customers directly open `/register` or refresh the page.
 5. After deployment, open `/admin/qrcode`, confirm your live HTTPS `/register` URL is set, and download the printable A4 reception poster PDF.
 
 ---

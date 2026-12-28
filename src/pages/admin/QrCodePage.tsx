@@ -42,8 +42,20 @@ export default function QrCodePage() {
     apiRequest<{ settings: GymSettings }>('/api/admin/settings')
       .then(async (res) => {
         setSettings(res.settings);
-        const fallbackUrl = `${window.location.origin}/register`;
-        const effective = res.settings.publicRegistrationUrl || fallbackUrl;
+        // Priority: VITE_PUBLIC_SITE_URL > settings.publicRegistrationUrl > origin fallback
+        const envSiteUrl = import.meta.env.VITE_PUBLIC_SITE_URL;
+        let productionUrl = '';
+        if (envSiteUrl && !String(envSiteUrl).includes('MY_PUBLIC_SITE_URL')) {
+          productionUrl = String(envSiteUrl).replace(/\/$/, '');
+        } else if (res.settings.publicRegistrationUrl) {
+          productionUrl = res.settings.publicRegistrationUrl.replace(/\/$/, '');
+        }
+        if (!productionUrl) {
+          productionUrl = `${window.location.origin}/register`;
+        } else if (!productionUrl.endsWith('/register')) {
+          productionUrl = `${productionUrl}/register`;
+        }
+        const effective = productionUrl;
         setRegUrl(effective);
         await generateQr(effective);
       })

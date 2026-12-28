@@ -139,9 +139,11 @@ export function createDefaultWhatsAppTemplates(now = new Date().toISOString()): 
 function createInitialState(): DatabaseState {
   const now = new Date().toISOString();
   const appUrl =
-    process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')
-      ? process.env.APP_URL.replace(/\/$/, '')
-      : '';
+    process.env.VITE_PUBLIC_SITE_URL && !process.env.VITE_PUBLIC_SITE_URL.includes('MY_PUBLIC_SITE_URL')
+      ? process.env.VITE_PUBLIC_SITE_URL.replace(/\/$/, '')
+      : process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')
+        ? process.env.APP_URL.replace(/\/$/, '')
+        : '';
 
   return {
     version: 2,
