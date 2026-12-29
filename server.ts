@@ -18,6 +18,8 @@ import {
   nextMemberCode,
   nextReceiptNumber,
   nextRegCode,
+  saveSubmission,
+  pendingSummary,
   recordAudit,
   withWriteLock,
 } from './src/server/store.ts';
@@ -298,7 +300,7 @@ export function createApp(): express.Express {
             fullName: registration.fullName,
             preferredPlanName: registration.preferredPlanName,
           };
-        });
+        }, (state) => saveSubmission(state, state.registrations[0]));
 
         broadcastEvent('registration.created', {
           registrationCode: created.registrationCode,
@@ -307,6 +309,10 @@ export function createApp(): express.Express {
         res.status(201).json(created);
       } catch (err) {
         const msg = getClientErrorMessage(err);
+        if (msg === 'REGISTRATION_CONFLICT') {
+          res.status(409).json({ error: 'Registration conflict. Check with reception before submitting again.' });
+          return;
+        }
         if (msg === 'INVALID_WHATSAPP') {
           res.status(400).json({ error: 'Please enter a valid WhatsApp phone number with country code.' });
           return;
@@ -546,6 +552,15 @@ export function createApp(): express.Express {
   });
 
   // --- REGISTRATIONS ---
+  app.get('/api/admin/pending-summary', requireAdmin, async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      res.json(await pendingSummary());
+    } catch {
+      res.status(503).json({ error: 'Pending registrations unavailable.' });
+    }
+  });
+
   app.get('/api/admin/registrations', requireAdmin, async (_req: AuthedRequest, res: Response) => {
     const state = await loadState();
     res.json({

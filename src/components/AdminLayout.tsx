@@ -22,7 +22,7 @@ import {
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { apiRequest } from '../lib/api.ts';
-import type { DashboardSummary } from '../types/gym.ts';
+
 
 interface NavItem {
   to: string;
@@ -65,20 +65,37 @@ export default function AdminLayout() {
   const [pendingCount, setPendingCount] = useState(0);
   const [realtimeTick, setRealtimeTick] = useState(0);
 
+  const pendingVersion = React.useRef<string | null>(null);
+  const [pendingKnown, setPendingKnown] = useState(false);
   const refreshPendingCount = useCallback(async () => {
     if (!admin) return;
     try {
-      const summary = await apiRequest<DashboardSummary>('/api/admin/dashboard');
-      setPendingCount(summary.stats.pendingRegistrations);
+      const summary = await apiRequest<{ count: number; latest: string | null }>('/api/admin/pending-summary');
+      const version = JSON.stringify([summary.count, summary.latest]);
+      if (pendingVersion.current !== null && pendingVersion.current !== version) {
+        setRealtimeTick(t => t + 1);
+      }
+      pendingVersion.current = version;
+      setPendingCount(summary.count);
+      setPendingKnown(true);
     } catch {
-      // ignore transient error
+      setPendingKnown(false);
     }
   }, [admin]);
 
   useEffect(() => {
-    if (admin) {
-      void refreshPendingCount();
-    }
+    if (!admin) return;
+    void refreshPendingCount();
+    // Serverless instances don't share SSE connections.
+    const check = () => {
+      if (document.visibilityState === 'visible') void refreshPendingCount();
+    };
+    const timer = window.setInterval(check, 30000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
   }, [admin, refreshPendingCount, location.pathname]);
 
   // Live SSE connection for instant notifications when customers submit registrations
@@ -198,9 +215,9 @@ export default function AdminLayout() {
               >
                 <Icon className={`w-4 h-4 shrink-0 ${item.iconClass || 'text-[#8B5CF6]'}`} />
                 {!collapsed && <span className="truncate flex-1">{item.label}</span>}
-                {!collapsed && item.badgeKey === 'pending' && pendingCount > 0 && (
+                {!collapsed && item.badgeKey === 'pending' && pendingKnown && pendingCount > 0 && (
                   <span className="text-xs font-mono font-semibold text-amber-400 tabular-nums">
-                    {pendingCount}
+                    {pendingKnown ? pendingCount : '—'}
                   </span>
                 )}
               </NavLink>
@@ -252,7 +269,7 @@ export default function AdminLayout() {
             >
               Pending
               <span className="font-mono font-semibold text-[#A78BFA] tabular-nums">
-                {pendingCount}
+                {pendingKnown ? pendingCount : '—'}
               </span>
             </Link>
             <Link

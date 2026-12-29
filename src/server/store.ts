@@ -431,7 +431,7 @@ async function loadStateFromSupabase(sb: SupabaseClient): Promise<DatabaseState>
     waLogsRes,
   ] = await Promise.all([
     sb.from('membership_plans').select('*'),
-    sb.from('registrations').select('*'),
+    sb.from('registrations').select('*').order('submitted_at', { ascending: false }),
     sb.from('members').select('*'),
     sb.from('memberships').select('*'),
     sb.from('payments').select('*'),
@@ -447,6 +447,13 @@ async function loadStateFromSupabase(sb: SupabaseClient): Promise<DatabaseState>
     sb.from('whatsapp_message_queue').select('*'),
     sb.from('whatsapp_message_logs').select('*'),
   ]);
+
+  for (const [table, result] of Object.entries({ registrations: regsRes, members: membersRes, membership_plans: plansRes })) {
+    if (result.error || !result.data) {
+      console.error('[gym] READ_FAILED', table, result.error?.code);
+      throw new Error('Unable to read gym records.');
+    }
+  }
 
   // Seed plans if empty
   let plans = plansRes.data || [];
@@ -892,16 +899,129 @@ async function loadStateFromSupabase(sb: SupabaseClient): Promise<DatabaseState>
     whatsappWebhookVerifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || crypto.randomBytes(24).toString('hex'),
   };
 
-  const migrated = ensureWhatsAppDefaults(state);
-  if (migrated) {
-    // best-effort persist; ignore errors
-    try {
-      await persistStateToSupabase(sb, state);
-    } catch {
-      // ignore
-    }
-  }
+  // A read must never write stale rows back over newer submissions.
+  ensureWhatsAppDefaults(state);
   return state;
+}
+
+function registrationRow(r: DatabaseState['registrations'][number]) {
+  return {
+    id: r.id,
+    registration_code: r.registrationCode,
+    full_name: r.fullName,
+    date_of_birth: r.dateOfBirth,
+    age: r.age,
+    gender: r.gender,
+    mobile_number: r.mobileNumber,
+    whatsapp_number: r.whatsappNumber,
+    whatsapp_country_code: r.whatsappCountryCode || '+91',
+    whatsapp_number_e164: r.whatsappNumberE164 ?? null,
+    whatsapp_opt_in: Boolean(r.whatsappOptIn),
+    whatsapp_consent_at: r.whatsappConsentAt ?? null,
+    whatsapp_opted_out: Boolean(r.whatsappOptedOut),
+    whatsapp_opted_out_at: r.whatsappOptedOutAt ?? null,
+    email: r.email,
+    address: r.address,
+    emergency_contact_name: r.emergencyContactName,
+    emergency_contact_number: r.emergencyContactNumber,
+    profile_photo_url: r.profilePhotoUrl,
+    height_cm: r.heightCm,
+    weight_kg: r.weightKg,
+    bmi: r.bmi,
+    fitness_goal: r.fitnessGoal,
+    previous_gym_experience: r.previousGymExperience,
+    experience_duration: r.experienceDuration,
+    personal_trainer_required: r.personalTrainerRequired,
+    preferred_workout_time: r.preferredWorkoutTime,
+    medical_conditions: r.medicalConditions,
+    previous_injuries: r.previousInjuries,
+    preferred_joining_date: r.preferredJoiningDate,
+    preferred_plan_id: r.preferredPlanId || null,
+    preferred_plan_name: r.preferredPlanName,
+    batch: r.batch,
+    additional_notes: r.additionalNotes,
+    privacy_consent: r.privacyConsent,
+    terms_accepted: r.termsAccepted,
+    status: r.status,
+    rejection_reason: r.rejectionReason,
+    approved_member_id: r.approvedMemberId,
+    submitted_at: r.submittedAt,
+    updated_at: r.updatedAt,
+    };
+}
+
+function notificationRow(n: DatabaseState['notifications'][number]) {
+  return {
+    id: n.id,
+    type: n.type,
+    title: n.title,
+    message: n.message,
+    reference_id: n.referenceId,
+    is_read: n.isRead,
+    created_at: n.createdAt,
+    };
+}
+
+function consentRow(c: DatabaseState['whatsappConsents'][number]) {
+  return {
+    id: c.id,
+    member_id: c.memberId,
+    registration_id: c.registrationId,
+    full_name: c.fullName,
+    whatsapp_number_e164: c.whatsappNumberE164,
+    country_code: c.countryCode,
+    consent_status: c.consentStatus,
+    consent_at: c.consentAt,
+    opted_out: c.optedOut,
+    opted_out_at: c.optedOutAt,
+    opt_out_reason: c.optOutReason,
+    source: c.source,
+    updated_at: c.updatedAt,
+    };
+}
+
+export async function pendingSummary() {
+  const sb = getSupabaseServerClient();
+  if (!sb) {
+    const rows = (await loadState()).registrations.filter(r => r.status === 'Pending Approval');
+    return { count: rows.length, latest: rows[0]?.id ?? null };
+  }
+  const { data, count, error } = await sb.from('registrations')
+    .select('id', { count: 'exact' }).eq('status', 'Pending Approval')
+    .order('submitted_at', { ascending: false }).limit(1);
+  if (error || count == null) throw new Error('Pending count unavailable');
+  return { count, latest: data?.[0]?.id ?? null };
+}
+
+// Only insert the new submission. Never upsert the complete member database from a public request.
+export async function saveSubmission(state: DatabaseState, registration: Registration) {
+  const sb = getSupabaseServerClient();
+  if (!sb) {
+    await persistState(state);
+    return;
+  }
+  const row = registrationRow(registration);
+  const { data, error } = await sb.from('registrations').insert(row)
+    .select('id,registration_code').single();
+  if (error || !data || data.id !== registration.id || data.registration_code !== registration.registrationCode) {
+    console.error('[gym] REGISTRATION_INSERT_FAILED', error?.code);
+    throw new Error(error?.code === '23505' ? 'REGISTRATION_CONFLICT' : 'REGISTRATION_SAVE_FAILED');
+  }
+  const consent = state.whatsappConsents.find(c => c.registrationId === registration.id);
+  const note = state.notifications.find(n => n.referenceId === registration.id);
+  // A failure here cannot undo a committed registration. Never invite a duplicate submission.
+  try {
+    if (consent) {
+      const result = await sb.from('whatsapp_consents').upsert(consentRow(consent), { onConflict: 'id' });
+      if (result.error) console.error('[gym] CONSENT_SAVE_FAILED', result.error.code);
+    }
+    if (note) {
+      const result = await sb.from('notifications').insert(notificationRow(note));
+      if (result.error) console.error('[gym] NOTIFICATION_SAVE_FAILED', result.error.code);
+    }
+  } catch {
+    console.error('[gym] REGISTRATION_FOLLOWUP_FAILED');
+  }
 }
 
 async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState): Promise<void> {
@@ -925,49 +1045,7 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
   // registrations
   if (state.registrations.length) {
     await sb.from('registrations').upsert(
-      state.registrations.map((r) => ({
-        id: r.id,
-        registration_code: r.registrationCode,
-        full_name: r.fullName,
-        date_of_birth: r.dateOfBirth,
-        age: r.age,
-        gender: r.gender,
-        mobile_number: r.mobileNumber,
-        whatsapp_number: r.whatsappNumber,
-        whatsapp_country_code: r.whatsappCountryCode || '+91',
-        whatsapp_number_e164: r.whatsappNumberE164 ?? null,
-        whatsapp_opt_in: Boolean(r.whatsappOptIn),
-        whatsapp_consent_at: r.whatsappConsentAt ?? null,
-        whatsapp_opted_out: Boolean(r.whatsappOptedOut),
-        whatsapp_opted_out_at: r.whatsappOptedOutAt ?? null,
-        email: r.email,
-        address: r.address,
-        emergency_contact_name: r.emergencyContactName,
-        emergency_contact_number: r.emergencyContactNumber,
-        profile_photo_url: r.profilePhotoUrl,
-        height_cm: r.heightCm,
-        weight_kg: r.weightKg,
-        bmi: r.bmi,
-        fitness_goal: r.fitnessGoal,
-        previous_gym_experience: r.previousGymExperience,
-        experience_duration: r.experienceDuration,
-        personal_trainer_required: r.personalTrainerRequired,
-        preferred_workout_time: r.preferredWorkoutTime,
-        medical_conditions: r.medicalConditions,
-        previous_injuries: r.previousInjuries,
-        preferred_joining_date: r.preferredJoiningDate,
-        preferred_plan_id: r.preferredPlanId || null,
-        preferred_plan_name: r.preferredPlanName,
-        batch: r.batch,
-        additional_notes: r.additionalNotes,
-        privacy_consent: r.privacyConsent,
-        terms_accepted: r.termsAccepted,
-        status: r.status,
-        rejection_reason: r.rejectionReason,
-        approved_member_id: r.approvedMemberId,
-        submitted_at: r.submittedAt,
-        updated_at: r.updatedAt,
-      })),
+      state.registrations.map(registrationRow),
       { onConflict: 'id' },
     );
   }
@@ -1091,15 +1169,7 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
   // notifications
   if (state.notifications.length) {
     await sb.from('notifications').upsert(
-      state.notifications.map((n) => ({
-        id: n.id,
-        type: n.type,
-        title: n.title,
-        message: n.message,
-        reference_id: n.referenceId,
-        is_read: n.isRead,
-        created_at: n.createdAt,
-      })),
+      state.notifications.map(notificationRow),
       { onConflict: 'id' },
     );
   }
@@ -1207,21 +1277,7 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
   // whatsapp consents
   if (state.whatsappConsents.length) {
     await sb.from('whatsapp_consents').upsert(
-      state.whatsappConsents.map((c) => ({
-        id: c.id,
-        member_id: c.memberId,
-        registration_id: c.registrationId,
-        full_name: c.fullName,
-        whatsapp_number_e164: c.whatsappNumberE164,
-        country_code: c.countryCode,
-        consent_status: c.consentStatus,
-        consent_at: c.consentAt,
-        opted_out: c.optedOut,
-        opted_out_at: c.optedOutAt,
-        opt_out_reason: c.optOutReason,
-        source: c.source,
-        updated_at: c.updatedAt,
-      })),
+      state.whatsappConsents.map(consentRow),
       { onConflict: 'id' },
     );
   }
@@ -1346,11 +1402,11 @@ export async function persistState(state: DatabaseState): Promise<void> {
 /**
  * Serializes all state mutations to provide atomic, race-free updates.
  */
-export function withWriteLock<T>(fn: (state: DatabaseState) => T | Promise<T>): Promise<T> {
+export function withWriteLock<T>(fn: (state: DatabaseState) => T | Promise<T>, save: (state: DatabaseState) => Promise<void> = persistState): Promise<T> {
   const next = writeChain.then(async () => {
     const state = await loadState();
     const result = await fn(state);
-    await persistState(state);
+    await save(state);
     return result;
   });
   writeChain = next.catch(() => {});
