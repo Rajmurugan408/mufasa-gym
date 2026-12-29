@@ -335,7 +335,10 @@ export function createApp(): express.Express {
           });
           return;
         }
-        res.status(500).json({ error: 'Unable to save registration. Please try again.' });
+        const support = ['REG_CONFIG', 'REG_ACCESS', 'REG_CHECK', 'REG_REQUIRED', 'REG_SCHEMA', 'REG_PLAN', 'REG_WRITE'].includes(msg)
+          ? msg : 'REG_PROCESS';
+        console.error('[gym] Registration failed', support);
+        res.status(500).json({ error: 'Unable to save registration. Contact reception. (' + support + ')' });
       }
     },
   );

@@ -1005,7 +1005,19 @@ export async function saveSubmission(state: DatabaseState, registration: Registr
     .select('id,registration_code').single();
   if (error || !data || data.id !== registration.id || data.registration_code !== registration.registrationCode) {
     console.error('[gym] REGISTRATION_INSERT_FAILED', error?.code);
-    throw new Error(error?.code === '23505' ? 'REGISTRATION_CONFLICT' : 'REGISTRATION_SAVE_FAILED');
+    if (error?.code === '23505') throw new Error('REGISTRATION_CONFLICT');
+    // Expose only fixed support codes, never database messages or credentials.
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+    const publicKey = process.env.VITE_SUPABASE_ANON_KEY?.trim();
+    if (key && (key === publicKey || key.startsWith('sb_publishable_'))) {
+      throw new Error('REG_CONFIG');
+    }
+    if (error?.code === '42501') throw new Error('REG_ACCESS');
+    if (error?.code === '23514') throw new Error('REG_CHECK');
+    if (error?.code === '23502') throw new Error('REG_REQUIRED');
+    if (error?.code === 'PGRST204' || error?.code === '42703') throw new Error('REG_SCHEMA');
+    if (error?.code === '23503') throw new Error('REG_PLAN');
+    throw new Error('REG_WRITE');
   }
   const consent = state.whatsappConsents.find(c => c.registrationId === registration.id);
   const note = state.notifications.find(n => n.referenceId === registration.id);
