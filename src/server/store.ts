@@ -387,7 +387,15 @@ function ensureDir() {
 
 function getSupabaseServerClient(): SupabaseClient | null {
   if (!isSupabaseServerConfigured()) return null;
-  return createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+  const url = process.env.SUPABASE_URL!.trim().replace(/\/$/, '');
+  // Use the Vercel integration's server credential only for its own project.
+  // Never forward this key to a different host or put it in a VITE_ variable.
+  const integrationUrl = process.env.DATABASE_GYM_CLIENTS_SUPABASE_URL?.trim().replace(/\/$/, '');
+  const integrated = integrationUrl === url && /^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url)
+    ? process.env.DATABASE_GYM_CLIENTS_SUPABASE_SERVICE_ROLE_KEY?.trim()
+    : undefined;
+  const serverKey = integrated || process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
+  return createClient(url, serverKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
