@@ -104,7 +104,7 @@ export default function DashboardPage() {
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <PageSkeleton rows={1} />
+          {dataError ? <p role="alert" className="text-sm text-rose-400">{dataError}</p> : <PageSkeleton rows={1} />}
           {dataError && (
             <button
               type="button"
@@ -115,7 +115,7 @@ export default function DashboardPage() {
             </button>
           )}
         </div>
-        <PageSkeleton rows={4} />
+        {!dataError && <PageSkeleton rows={4} />}
       </div>
     );
   }

@@ -142,7 +142,7 @@ export async function authenticateAdminCredentials(
       password,
     });
     if (error) {
-      console.error(`[auth] AUTH_TOKEN_INVALID: signInWithPassword failed: ${error.message}`);
+      console.error(`[auth] AUTH_TOKEN_INVALID: signInWithPassword failed: ${error.status}`);
       return null;
     }
     if (!data.user || !data.session) {
@@ -157,11 +157,11 @@ export async function authenticateAdminCredentials(
       .maybeSingle();
 
     if (profileError) {
-      console.error(`[auth] ADMIN_PROFILE_QUERY_FAILED: ${profileError.message}`);
+      console.error(`[auth] ADMIN_PROFILE_QUERY_FAILED: ${profileError.code}`);
       return null;
     }
     if (!profile) {
-      console.error(`[auth] ADMIN_PROFILE_MISSING: no admin_profiles row for user_id=${data.user.id}`);
+      console.error('[auth] ADMIN_PROFILE_MISSING');
       return null;
     }
     const admin: AdminProfile = {
@@ -222,21 +222,20 @@ export async function verifyBearerToken(token: string): Promise<AdminProfile | n
   }
 
   if (isSupabaseServerConfigured()) {
-    const supabase = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      {
-        auth: { persistSession: false, autoRefreshToken: false },
-      },
-    );
+    // getUser(token) validates the caller but does not sign this new client in.
+    // Scope the profile query to that same user, just as at password sign-in.
     try {
+      const supabase = createClient(
+        process.env.SUPABASE_URL!.trim(),
+        process.env.SUPABASE_SERVICE_ROLE_KEY!.trim(),
+        {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+          global: { headers: { Authorization: 'Bearer ' + token } },
+        },
+      );
       const { data, error } = await supabase.auth.getUser(token);
-      if (error) {
-        console.error(`[auth] AUTH_TOKEN_INVALID: getUser failed: ${error.message}`);
-        return null;
-      }
-      if (!data.user) {
-        console.error('[auth] AUTH_TOKEN_INVALID: getUser returned no user');
+      if (error || !data.user) {
+        console.error('[auth] AUTH_TOKEN_INVALID', error?.status);
         return null;
       }
       const { data: profile, error: profileError } = await supabase
@@ -245,23 +244,23 @@ export async function verifyBearerToken(token: string): Promise<AdminProfile | n
         .eq('id', data.user.id)
         .maybeSingle();
       if (profileError) {
-        console.error(`[auth] ADMIN_PROFILE_QUERY_FAILED: ${profileError.message}`);
+        console.error('[auth] ADMIN_PROFILE_QUERY_FAILED', profileError.code);
         return null;
       }
-      if (!profile) {
-        console.error(`[auth] ADMIN_PROFILE_MISSING: no admin_profiles row for user_id=${data.user.id}`);
+      if (!profile || profile.id !== data.user.id || !['owner', 'admin'].includes(profile.role)) {
+        console.error('[auth] ADMIN_PROFILE_MISSING_OR_INVALID');
         return null;
       }
       return {
         id: profile.id,
         email: profile.email,
         fullName: profile.full_name,
-        role: profile.role === 'owner' ? 'owner' : 'admin',
+        role: profile.role,
         createdAt: profile.created_at,
         updatedAt: profile.updated_at,
       };
-    } catch (err) {
-      console.error(`[auth] AUTH_TOKEN_INVALID: getUser threw: ${err instanceof Error ? err.message : String(err)}`);
+    } catch {
+      console.error('[auth] AUTH_VERIFICATION_FAILED');
       return null;
     }
   }
@@ -325,7 +324,6 @@ export async function requireAdmin(req: AuthedRequest, res: Response, next: Next
   }
   const admin = await verifyBearerToken(token);
   if (!admin) {
-    console.error(`[auth] AUTH_FAILURE in requireAdmin: token=${token.substring(0, 20)}..., admin=${admin}`);
     res.status(401).json({ error: 'Unauthorized. Please sign in as an administrator.' });
     return;
   }

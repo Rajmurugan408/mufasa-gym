@@ -194,7 +194,7 @@ export default function RegistrationsPage() {
   if (loadingRegistrations || registrationsError || !registrations) {
     return (
       <div className="space-y-4">
-        <PageSkeleton rows={2} />
+        {!registrationsError && <PageSkeleton rows={2} />}
         {registrationsError && (
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-rose-400">{registrationsError}</p>
@@ -207,7 +207,7 @@ export default function RegistrationsPage() {
             </button>
           </div>
         )}
-        <PageSkeleton rows={4} />
+        {!registrationsError && <PageSkeleton rows={4} />}
       </div>
     );
   }
