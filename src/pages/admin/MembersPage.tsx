@@ -101,7 +101,8 @@ export default function MembersPage() {
     setLoadingMembers(true);
     setMembersError(null);
     try {
-      const mRes = await apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/members');
+      const mRes = await apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/member-directory', { cache: 'no-store' });
+      if (!Array.isArray(mRes?.members)) throw new Error('Invalid member directory response');
       setMembers(mRes.members);
     } catch (err) {
       setMembers([]);
@@ -252,13 +253,14 @@ export default function MembersPage() {
     }
   };
 
-  if (loadingMembers || membersError || !members) {
+  if (loadingMembers) return <PageSkeleton rows={4} />;
+  if (membersError || !members) {
     return (
       <div className="space-y-4">
-        <PageSkeleton rows={2} />
+
         {membersError && (
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-rose-400">{membersError}</p>
+            <p role="alert" className="text-sm text-rose-400">{membersError}</p>
             <button
               type="button"
               onClick={loadMembersData}
@@ -268,13 +270,18 @@ export default function MembersPage() {
             </button>
           </div>
         )}
-        <PageSkeleton rows={6} />
+        <Link to="/admin/registrations" className="text-sm text-violet-300 underline">Check new registrations</Link>
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
+      {!showArchived && members.length === 0 && (
+        <Link to="/admin/registrations" className="block text-sm text-violet-300 underline">
+          Review new registrations. Customers appear here after approval.
+        </Link>
+      )}
       {/* Spreadsheet Toolbar */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">

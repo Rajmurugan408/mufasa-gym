@@ -822,9 +822,18 @@ export function createApp(): express.Express {
   });
 
   // --- MEMBERS ---
-  app.get('/api/admin/members', requireAdmin, async (req: AuthedRequest, res: Response) => {
-    const state = await loadState();
-    const all = buildMemberDirectoryRows(state);
+  // Keep the legacy collection endpoint for older clients. The directory
+  // has a separate path from member detail requests, even after rewrites.
+  app.get(['/api/admin/member-directory', '/api/admin/members'], requireAdmin, async (req: AuthedRequest, res: Response) => {
+    res.set('Cache-Control', 'private, no-store');
+    let all: ReturnType<typeof buildMemberDirectoryRows>;
+    try {
+      all = buildMemberDirectoryRows(await loadState());
+    } catch {
+      console.error('[gym] MEMBER_DIRECTORY_READ_FAILED');
+      res.status(503).json({ error: 'Unable to read the member directory. Please retry.' });
+      return;
+    }
     const page = Number(req.query.page);
     const rawSize = Number(req.query.pageSize);
     if (Number.isFinite(page) && page > 0) {
