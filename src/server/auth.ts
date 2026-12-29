@@ -133,20 +133,37 @@ export async function authenticateAdminCredentials(
     const supabase = createClient(
       process.env.SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      {
+        auth: { persistSession: false, autoRefreshToken: false },
+      },
     );
     const { data, error } = await supabase.auth.signInWithPassword({
       email: normalizedEmail,
       password,
     });
-    if (error || !data.user || !data.session) return null;
+    if (error) {
+      console.error(`[auth] AUTH_TOKEN_INVALID: signInWithPassword failed: ${error.message}`);
+      return null;
+    }
+    if (!data.user || !data.session) {
+      console.error('[auth] AUTH_TOKEN_INVALID: signInWithPassword returned no user or session');
+      return null;
+    }
 
-    const { data: profile } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from('admin_profiles')
       .select('id, email, full_name, role, created_at, updated_at')
       .eq('id', data.user.id)
       .maybeSingle();
 
-    if (!profile) return null;
+    if (profileError) {
+      console.error(`[auth] ADMIN_PROFILE_QUERY_FAILED: ${profileError.message}`);
+      return null;
+    }
+    if (!profile) {
+      console.error(`[auth] ADMIN_PROFILE_MISSING: no admin_profiles row for user_id=${data.user.id}`);
+      return null;
+    }
     const admin: AdminProfile = {
       id: profile.id,
       email: profile.email,
@@ -199,22 +216,42 @@ export async function authenticateAdminCredentials(
 }
 
 export async function verifyBearerToken(token: string): Promise<AdminProfile | null> {
-  if (!token) return null;
+  if (!token) {
+    console.error('[auth] AUTH_TOKEN_MISSING: no token provided');
+    return null;
+  }
 
   if (isSupabaseServerConfigured()) {
+    const supabase = createClient(
+      process.env.SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      {
+        auth: { persistSession: false, autoRefreshToken: false },
+      },
+    );
     try {
-      const supabase = createClient(
-        process.env.SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      );
       const { data, error } = await supabase.auth.getUser(token);
-      if (error || !data.user) return null;
-      const { data: profile } = await supabase
+      if (error) {
+        console.error(`[auth] AUTH_TOKEN_INVALID: getUser failed: ${error.message}`);
+        return null;
+      }
+      if (!data.user) {
+        console.error('[auth] AUTH_TOKEN_INVALID: getUser returned no user');
+        return null;
+      }
+      const { data: profile, error: profileError } = await supabase
         .from('admin_profiles')
         .select('id, email, full_name, role, created_at, updated_at')
         .eq('id', data.user.id)
         .maybeSingle();
-      if (!profile) return null;
+      if (profileError) {
+        console.error(`[auth] ADMIN_PROFILE_QUERY_FAILED: ${profileError.message}`);
+        return null;
+      }
+      if (!profile) {
+        console.error(`[auth] ADMIN_PROFILE_MISSING: no admin_profiles row for user_id=${data.user.id}`);
+        return null;
+      }
       return {
         id: profile.id,
         email: profile.email,
@@ -223,7 +260,8 @@ export async function verifyBearerToken(token: string): Promise<AdminProfile | n
         createdAt: profile.created_at,
         updatedAt: profile.updated_at,
       };
-    } catch {
+    } catch (err) {
+      console.error(`[auth] AUTH_TOKEN_INVALID: getUser threw: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }
   }
@@ -259,22 +297,35 @@ export interface AuthedRequest extends Request {
  * Extracts the auth token from cookie or Authorization header.
  */
 export function extractToken(req: Request): string {
-  // Cookie first
-  const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
-  if (cookies && cookies[AUTH_COOKIE_NAME]) {
-    return String(cookies[AUTH_COOKIE_NAME]).trim();
-  }
+  // Authorization header first — this is the canonical Bearer token path.
+  // It's more reliable than cookies in serverless environments where cookies
+  // may not persist between invocations.
   const header = req.headers.authorization || '';
   if (header.startsWith('Bearer ')) {
-    return header.slice(7).trim();
+    const token = header.slice(7).trim();
+    if (token) return token;
   }
+
+  // Cookie fallback — for browsers that send the HttpOnly session cookie.
+  const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
+  if (cookies && cookies[AUTH_COOKIE_NAME]) {
+    const cookieToken = String(cookies[AUTH_COOKIE_NAME]).trim();
+    if (cookieToken) return cookieToken;
+  }
+
   return '';
 }
 
 export async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   const token = extractToken(req);
+  if (!token) {
+    console.error('[auth] AUTH_TOKEN_MISSING in requireAdmin: no token in header or cookie');
+    res.status(401).json({ error: 'Unauthorized. Please sign in as an administrator.' });
+    return;
+  }
   const admin = await verifyBearerToken(token);
   if (!admin) {
+    console.error(`[auth] AUTH_FAILURE in requireAdmin: token=${token.substring(0, 20)}..., admin=${admin}`);
     res.status(401).json({ error: 'Unauthorized. Please sign in as an administrator.' });
     return;
   }
