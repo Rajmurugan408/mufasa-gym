@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Search, LogIn, LogOut, FileSpreadsheet, AlertTriangle } from 'lucide-react';
 import type { AttendanceRecord, MemberDirectoryRow } from '../../types/gym.ts';
 import type { AdminOutletContext } from '../../components/AdminLayout.tsx';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import { formatDateIST, formatTimeIST, getTodayIST } from '../../lib/gymLogic.ts';
 import { exportAttendanceToExcel } from '../../lib/exports.ts';
 import { EmptyState, inputClass, MembershipStatusLabel, PageSkeleton } from '../../components/BrandUI.tsx';
@@ -14,31 +14,50 @@ export default function AttendancePage() {
   const { toast } = useToast();
 
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [recordsError, setRecordsError] = useState<string | null>(null);
   const [currentlyInside, setCurrentlyInside] = useState<AttendanceRecord[]>([]);
   const [members, setMembers] = useState<MemberDirectoryRow[]>([]);
+  const [membersError, setMembersError] = useState<string | null>(null);
   const [dateFilter, setDateFilter] = useState(getTodayIST());
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loadingRecords, setLoadingRecords] = useState(true);
+  const [loadingMembers, setLoadingMembers] = useState(true);
 
-  const load = useCallback(async () => {
+  const loadAttendance = useCallback(async () => {
+    setLoadingRecords(true);
+    setRecordsError(null);
     try {
-      const [attRes, memRes] = await Promise.all([
-        apiRequest<{
-          records: AttendanceRecord[];
-          currentlyInside: AttendanceRecord[];
-          todayCount: number;
-        }>(`/api/admin/attendance${dateFilter ? `?date=${encodeURIComponent(dateFilter)}` : ''}`),
-        apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/members'),
-      ]);
+      const attRes = await apiRequest<{
+        records: AttendanceRecord[];
+        currentlyInside: AttendanceRecord[];
+        todayCount: number;
+      }>(`/api/admin/attendance${dateFilter ? `?date=${encodeURIComponent(dateFilter)}` : ''}`);
       setRecords(attRes.records);
       setCurrentlyInside(attRes.currentlyInside);
+    } catch (err) {
+      setRecords([]);
+      setCurrentlyInside([]);
+      setRecordsError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load attendance records');
+    } finally {
+      setLoadingRecords(false);
+    }
+  }, [dateFilter]);
+
+  const loadMembers = useCallback(async () => {
+    setLoadingMembers(true);
+    try {
+      const memRes = await apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/members');
       setMembers(memRes.members.filter((m) => !m.isArchived));
     } catch {
-      toast('error', 'Failed to load attendance records');
+      setMembers([]);
     } finally {
-      setLoading(false);
+      setLoadingMembers(false);
     }
-  }, [dateFilter, toast]);
+  }, []);
+
+  const load = useCallback(async () => {
+    void Promise.all([loadAttendance(), loadMembers()]);
+  }, [loadAttendance, loadMembers]);
 
   useEffect(() => {
     void load();
@@ -85,7 +104,26 @@ export default function AttendancePage() {
     }
   };
 
-  if (loading) return <PageSkeleton rows={6} />;
+  if (loadingRecords || recordsError || !records) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={2} />
+        {recordsError && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-400">{recordsError}</p>
+            <button
+              type="button"
+              onClick={loadAttendance}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        <PageSkeleton rows={4} />
+      </div>
+    );
+  }
 
   const activeSet = new Set(currentlyInside.map((a) => a.memberId));
 

@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import type { DashboardSummary, WhatsAppOverviewPayload } from '../../types/gym.ts';
 import type { AdminOutletContext } from '../../components/AdminLayout.tsx';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import { formatDateIST, formatINR } from '../../lib/gymLogic.ts';
 import { exportFullWorkbook } from '../../lib/exports.ts';
 import { PageSkeleton, RegistrationStatusLabel } from '../../components/BrandUI.tsx';
@@ -38,24 +38,46 @@ export default function DashboardPage() {
   const { realtimeTick } = useOutletContext<AdminOutletContext>();
   const { toast } = useToast();
   const [data, setData] = useState<DashboardSummary | null>(null);
+  const [dataError, setDataError] = useState<string | null>(null);
   const [waOverview, setWaOverview] = useState<WhatsAppOverviewPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [waError, setWaError] = useState<string | null>(null);
+  const [loadingDashboard, setLoadingDashboard] = useState(true);
+  const [loadingWa, setLoadingWa] = useState(true);
   const [exporting, setExporting] = useState(false);
 
-  const load = useCallback(async () => {
+  const loadDashboard = useCallback(async () => {
+    setLoadingDashboard(true);
+    setDataError(null);
     try {
-      const [res, wa] = await Promise.all([
-        apiRequest<DashboardSummary>('/api/admin/dashboard'),
-        apiRequest<WhatsAppOverviewPayload>('/api/admin/whatsapp/overview').catch(() => null),
-      ]);
+      const res = await apiRequest<DashboardSummary>('/api/admin/dashboard');
       setData(res);
-      setWaOverview(wa);
-    } catch {
-      toast('error', 'Failed to load dashboard metrics');
+    } catch (err) {
+      setData(null);
+      setDataError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load dashboard');
     } finally {
-      setLoading(false);
+      setLoadingDashboard(false);
     }
-  }, [toast]);
+  }, []);
+
+  const loadWhatsApp = useCallback(async () => {
+    setLoadingWa(true);
+    setWaError(null);
+    try {
+      const wa = await apiRequest<WhatsAppOverviewPayload>('/api/admin/whatsapp/overview');
+      setWaOverview(wa);
+    } catch (err) {
+      setWaOverview(null);
+      setWaError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load WhatsApp overview');
+    } finally {
+      setLoadingWa(false);
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    // Dashboard metrics and WhatsApp overview load independently.
+    // A WhatsApp failure must never block dashboard metrics.
+    void Promise.all([loadDashboard(), loadWhatsApp()]);
+  }, [loadDashboard, loadWhatsApp]);
 
   useEffect(() => {
     void load();
@@ -76,8 +98,26 @@ export default function DashboardPage() {
     }
   };
 
-  if (loading || !data) {
-    return <PageSkeleton rows={5} />;
+  const dashboardReady = loadingDashboard === false && dataError === null && data !== null;
+
+  if (!dashboardReady) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <PageSkeleton rows={1} />
+          {dataError && (
+            <button
+              type="button"
+              onClick={loadDashboard}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+        <PageSkeleton rows={4} />
+      </div>
+    );
   }
 
   const { stats, charts } = data;
@@ -132,15 +172,35 @@ export default function DashboardPage() {
         </button>
       </div>
 
-      {/* WhatsApp Business Connection Card */}
-      {waOverview && (
+      {/* WhatsApp Business Connection Card — loads independently, never blocks dashboard */}
+      {loadingWa ? (
+        <div className="rounded-xl bg-[#151518] border border-white/[0.08] p-5">
+          <PageSkeleton rows={1} />
+        </div>
+      ) : waOverview ? (
         <WhatsAppConnectionCard
           connection={waOverview.connection}
           envStatus={waOverview.envStatus}
           compact
           onUpdated={load}
         />
-      )}
+      ) : waError ? (
+        <div className="rounded-xl bg-[#151518] border border-white/[0.08] p-5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-white">WhatsApp Overview</p>
+              <p className="text-xs text-rose-400 mt-1">{waError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={loadWhatsApp}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Real Database Statistics Grid */}
       <section aria-label="Dashboard statistics" className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Edit3, X } from 'lucide-react';
 import type { MembershipPlan } from '../../types/gym.ts';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import { formatINR } from '../../lib/gymLogic.ts';
 import { InputField, inputClass, PageSkeleton, textareaClass } from '../../components/BrandUI.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
@@ -9,6 +9,7 @@ import { useToast } from '../../context/ToastContext.tsx';
 export default function PlansPage() {
   const { toast } = useToast();
   const [plans, setPlans] = useState<MembershipPlan[]>([]);
+  const [plansError, setPlansError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MembershipPlan | null>(null);
@@ -22,19 +23,43 @@ export default function PlansPage() {
   });
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setPlansError(null);
     try {
       const res = await apiRequest<{ plans: MembershipPlan[] }>('/api/admin/plans');
       setPlans(res.plans);
-    } catch {
-      toast('error', 'Failed to load plans');
+    } catch (err) {
+      setPlans([]);
+      setPlansError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load plans');
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  if (loading || plansError || !plans) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={2} />
+        {plansError && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-400">{plansError}</p>
+            <button
+              type="button"
+              onClick={load}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        <PageSkeleton rows={2} />
+      </div>
+    );
+  }
 
   const openCreate = () => {
     setEditing(null);

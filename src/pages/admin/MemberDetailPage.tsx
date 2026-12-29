@@ -26,7 +26,7 @@ import type {
   MembershipPlan,
   PaymentMethod,
 } from '../../types/gym.ts';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import {
   buildWhatsAppReminderUrl,
   formatDateIST,
@@ -55,9 +55,12 @@ export default function MemberDetailPage() {
   const { toast } = useToast();
 
   const [detail, setDetail] = useState<MemberDetailPayload | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [plans, setPlans] = useState<MembershipPlan[]>([]);
   const [settings, setSettings] = useState<GymSettings | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadingDetail, setLoadingDetail] = useState(true);
+  const [loadingPlans, setLoadingPlans] = useState(true);
+  const [loadingSettings, setLoadingSettings] = useState(true);
 
   const [renewOpen, setRenewOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
@@ -93,17 +96,13 @@ export default function MemberDetailPage() {
     adminNotes: '',
   });
 
-  const load = useCallback(async () => {
+  const loadDetail = useCallback(async () => {
     if (!id) return;
+    setLoadingDetail(true);
+    setDetailError(null);
     try {
-      const [dRes, pRes, sRes] = await Promise.all([
-        apiRequest<MemberDetailPayload>(`/api/admin/members/${id}`),
-        apiRequest<{ plans: MembershipPlan[] }>('/api/admin/plans'),
-        apiRequest<{ settings: GymSettings }>('/api/admin/settings'),
-      ]);
+      const dRes = await apiRequest<MemberDetailPayload>(`/api/admin/members/${id}`);
       setDetail(dRes);
-      setPlans(pRes.plans);
-      setSettings(sRes.settings);
       setEditForm({
         fullName: dRes.member.fullName,
         mobileNumber: dRes.member.mobileNumber,
@@ -112,18 +111,74 @@ export default function MemberDetailPage() {
         assignedTrainer: dRes.member.assignedTrainer,
         adminNotes: dRes.member.adminNotes,
       });
-    } catch {
-      toast('error', 'Member not found');
+    } catch (err) {
+      setDetail(null);
+      setDetailError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Member not found');
     } finally {
-      setLoading(false);
+      setLoadingDetail(false);
     }
-  }, [id, toast]);
+  }, [id]);
+
+  const loadPlans = useCallback(async () => {
+    setLoadingPlans(true);
+    try {
+      const pRes = await apiRequest<{ plans: MembershipPlan[] }>('/api/admin/plans');
+      setPlans(pRes.plans);
+    } catch {
+      setPlans([]);
+    } finally {
+      setLoadingPlans(false);
+    }
+  }, []);
+
+  const loadSettings = useCallback(async () => {
+    setLoadingSettings(true);
+    try {
+      const sRes = await apiRequest<{ settings: GymSettings }>('/api/admin/settings');
+      setSettings(sRes.settings);
+    } catch {
+      setSettings(null);
+    } finally {
+      setLoadingSettings(false);
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    void Promise.all([loadDetail(), loadPlans(), loadSettings()]);
+  }, [loadDetail, loadPlans, loadSettings]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (loading || !detail || !settings) return <PageSkeleton rows={6} />;
+  if (loadingDetail || detailError || !detail) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={2} />
+        {detailError && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-400">{detailError}</p>
+            <button
+              type="button"
+              onClick={loadDetail}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        <PageSkeleton rows={4} />
+      </div>
+    );
+  }
+
+  if (loadingSettings || !settings) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={4} />
+      </div>
+    );
+  }
 
   const { member, memberships, payments, attendance, progress } = detail;
 

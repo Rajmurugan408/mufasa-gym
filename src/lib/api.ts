@@ -19,6 +19,8 @@ export class ApiError extends Error {
   }
 }
 
+const DEFAULT_TIMEOUT_MS = 12000;
+
 export async function apiRequest<T>(
   url: string,
   options: RequestInit = {},
@@ -31,30 +33,39 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${memoryAuthToken}`);
   }
 
-  const res = await fetch(url, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  const controller = new AbortController();
+  const timeoutMs = Number((options as RequestInit & { timeout?: number }).timeout) || DEFAULT_TIMEOUT_MS;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-  const text = await res.text();
-  let payload: unknown = null;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = null;
+  try {
+    const res = await fetch(url, {
+      ...options,
+      headers,
+      credentials: 'include',
+      signal: controller.signal,
+    });
+
+    const text = await res.text();
+    let payload: unknown = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
     }
-  }
 
-  if (!res.ok) {
-    const errObj = payload as { error?: string; issues?: Array<{ path: string; message: string }> } | null;
-    throw new ApiError(
-      errObj?.error || `Request failed (${res.status})`,
-      res.status,
-      errObj?.issues,
-    );
-  }
+    if (!res.ok) {
+      const errObj = payload as { error?: string; issues?: Array<{ path: string; message: string }> } | null;
+      throw new ApiError(
+        errObj?.error || `Request failed (${res.status})`,
+        res.status,
+        errObj?.issues,
+      );
+    }
 
-  return payload as T;
+    return payload as T;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }

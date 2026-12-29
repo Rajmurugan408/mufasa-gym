@@ -16,7 +16,7 @@ import type {
   WhatsAppTemplate,
 } from '../../types/gym.ts';
 import type { AdminOutletContext } from '../../components/AdminLayout.tsx';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import { formatDateIST, formatINR } from '../../lib/gymLogic.ts';
 import { PageSkeleton } from '../../components/BrandUI.tsx';
 import { WhatsAppConnectionCard } from '../../components/whatsapp/WhatsAppConnectionCard.tsx';
@@ -42,28 +42,56 @@ export default function WhatsAppAutomationPage() {
 
   const [tab, setTab] = useState<TabKey>('overview');
   const [overview, setOverview] = useState<WhatsAppOverviewPayload | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [messages, setMessages] = useState<WhatsAppMessageLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingOverview, setLoadingOverview] = useState(true);
+  const [loadingTemplates, setLoadingTemplates] = useState(true);
+  const [loadingMessages, setLoadingMessages] = useState(true);
   const [runningQueue, setRunningQueue] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadOverview = useCallback(async () => {
+    setLoadingOverview(true);
+    setOverviewError(null);
     try {
-      const [ov, tpl, msg] = await Promise.all([
-        apiRequest<WhatsAppOverviewPayload>('/api/admin/whatsapp/overview'),
-        apiRequest<{ templates: WhatsAppTemplate[] }>('/api/admin/whatsapp/templates'),
-        apiRequest<{ messages: WhatsAppMessageLog[] }>('/api/admin/whatsapp/messages'),
-      ]);
+      const ov = await apiRequest<WhatsAppOverviewPayload>('/api/admin/whatsapp/overview');
       setOverview(ov);
+    } catch (err) {
+      setOverview(null);
+      setOverviewError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load overview');
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, []);
+
+  const loadTemplates = useCallback(async () => {
+    setLoadingTemplates(true);
+    try {
+      const tpl = await apiRequest<{ templates: WhatsAppTemplate[] }>('/api/admin/whatsapp/templates');
       setTemplates(tpl.templates);
+    } catch {
+      setTemplates([]);
+    } finally {
+      setLoadingTemplates(false);
+    }
+  }, []);
+
+  const loadMessages = useCallback(async () => {
+    setLoadingMessages(true);
+    try {
+      const msg = await apiRequest<{ messages: WhatsAppMessageLog[] }>('/api/admin/whatsapp/messages');
       setMessages(msg.messages);
     } catch {
-      toast('error', 'Failed to load WhatsApp automation data');
+      setMessages([]);
     } finally {
-      setLoading(false);
+      setLoadingMessages(false);
     }
-  }, [toast]);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    void Promise.all([loadOverview(), loadTemplates(), loadMessages()]);
+  }, [loadOverview, loadTemplates, loadMessages]);
 
   useEffect(() => {
     void loadAll();
@@ -117,8 +145,26 @@ export default function WhatsAppAutomationPage() {
     }
   };
 
-  if (loading || !overview) {
-    return <PageSkeleton rows={5} />;
+  if (loadingOverview || overviewError || !overview) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={2} />
+        {overviewError && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-400">{overviewError}</p>
+            <button
+              type="button"
+              onClick={loadOverview}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        )
+        }
+        <PageSkeleton rows={3} />
+      </div>
+    );
   }
 
   const { connection, envStatus, settings, stats, upcomingRemindersPreview } = overview;

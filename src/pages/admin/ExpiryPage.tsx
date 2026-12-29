@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
 import type { MemberDirectoryRow } from '../../types/gym.ts';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import { buildWhatsAppReminderUrl, formatDateIST, formatINR } from '../../lib/gymLogic.ts';
 import { EmptyState, MembershipStatusLabel, PageSkeleton } from '../../components/BrandUI.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
@@ -32,25 +32,48 @@ type TabKey = (typeof TABS)[number]['key'];
 export default function ExpiryPage() {
   const { toast } = useToast();
   const [data, setData] = useState<ExpiryPayload | null>(null);
-  const [activeTab, setActiveTab] = useState<TabKey>('within7Days');
+  const [dataError, setDataError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<TabKey>('within7Days');
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setDataError(null);
     try {
       const res = await apiRequest<ExpiryPayload>('/api/admin/expiry');
       setData(res);
-    } catch {
-      toast('error', 'Failed to load expiry lists');
+    } catch (err) {
+      setData(null);
+      setDataError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load expiry lists');
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (loading || !data) return <PageSkeleton rows={5} />;
+  if (loading || dataError || !data) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={2} />
+        {dataError && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-400">{dataError}</p>
+            <button
+              type="button"
+              onClick={load}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        <PageSkeleton rows={3} />
+      </div>
+    );
+  }
 
   const list = data[activeTab];
 

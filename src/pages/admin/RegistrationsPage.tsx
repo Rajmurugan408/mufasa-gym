@@ -8,7 +8,7 @@ import type {
   RegistrationStatus,
 } from '../../types/gym.ts';
 import type { AdminOutletContext } from '../../components/AdminLayout.tsx';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import {
   addCalendarMonths,
   calculatePaymentBreakdown,
@@ -33,8 +33,10 @@ export default function RegistrationsPage() {
   const { toast } = useToast();
 
   const [registrations, setRegistrations] = useState<Registration[]>([]);
+  const [registrationsError, setRegistrationsError] = useState<string | null>(null);
   const [plans, setPlans] = useState<MembershipPlan[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingRegistrations, setLoadingRegistrations] = useState(true);
+  const [loadingPlans, setLoadingPlans] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'ALL' | RegistrationStatus>('Pending Approval');
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('');
@@ -58,20 +60,35 @@ export default function RegistrationsPage() {
     adminNotes: '',
   });
 
-  const load = useCallback(async () => {
+  const loadRegistrations = useCallback(async () => {
+    setLoadingRegistrations(true);
+    setRegistrationsError(null);
     try {
-      const [regRes, planRes] = await Promise.all([
-        apiRequest<{ registrations: Registration[] }>('/api/admin/registrations'),
-        apiRequest<{ plans: MembershipPlan[] }>('/api/admin/plans'),
-      ]);
+      const regRes = await apiRequest<{ registrations: Registration[] }>('/api/admin/registrations');
       setRegistrations(regRes.registrations);
+    } catch (err) {
+      setRegistrations([]);
+      setRegistrationsError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load registrations');
+    } finally {
+      setLoadingRegistrations(false);
+    }
+  }, []);
+
+  const loadPlans = useCallback(async () => {
+    setLoadingPlans(true);
+    try {
+      const planRes = await apiRequest<{ plans: MembershipPlan[] }>('/api/admin/plans');
       setPlans(planRes.plans);
     } catch {
-      toast('error', 'Failed to load registrations');
+      setPlans([]);
     } finally {
-      setLoading(false);
+      setLoadingPlans(false);
     }
-  }, [toast]);
+  }, []);
+
+  const load = useCallback(async () => {
+    void Promise.all([loadRegistrations(), loadPlans()]);
+  }, [loadRegistrations, loadPlans]);
 
   useEffect(() => {
     void load();
@@ -174,7 +191,26 @@ export default function RegistrationsPage() {
     }
   };
 
-  if (loading) return <PageSkeleton rows={6} />;
+  if (loadingRegistrations || registrationsError || !registrations) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={2} />
+        {registrationsError && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-400">{registrationsError}</p>
+            <button
+              type="button"
+              onClick={loadRegistrations}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        <PageSkeleton rows={4} />
+      </div>
+    );
+  }
 
   const counts = {
     'Pending Approval': registrations.filter((r) => r.status === 'Pending Approval').length,

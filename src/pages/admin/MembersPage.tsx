@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { MemberDirectoryRow, MembershipPlan } from '../../types/gym.ts';
 import type { AdminOutletContext } from '../../components/AdminLayout.tsx';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import { formatDateIST, formatINR } from '../../lib/gymLogic.ts';
 import {
   downloadMemberImportTemplate,
@@ -70,8 +70,10 @@ export default function MembersPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [members, setMembers] = useState<MemberDirectoryRow[]>([]);
+  const [membersError, setMembersError] = useState<string | null>(null);
   const [plans, setPlans] = useState<MembershipPlan[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingMembers, setLoadingMembers] = useState(true);
+  const [loadingPlans, setLoadingPlans] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
@@ -95,20 +97,35 @@ export default function MembersPage() {
 
   const pageSize = 15;
 
-  const load = useCallback(async () => {
+  const loadMembersData = useCallback(async () => {
+    setLoadingMembers(true);
+    setMembersError(null);
     try {
-      const [mRes, pRes] = await Promise.all([
-        apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/members'),
-        apiRequest<{ plans: MembershipPlan[] }>('/api/admin/plans'),
-      ]);
+      const mRes = await apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/members');
       setMembers(mRes.members);
+    } catch (err) {
+      setMembers([]);
+      setMembersError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load members database');
+    } finally {
+      setLoadingMembers(false);
+    }
+  }, []);
+
+  const loadPlans = useCallback(async () => {
+    setLoadingPlans(true);
+    try {
+      const pRes = await apiRequest<{ plans: MembershipPlan[] }>('/api/admin/plans');
       setPlans(pRes.plans);
     } catch {
-      toast('error', 'Failed to load members database');
+      setPlans([]);
     } finally {
-      setLoading(false);
+      setLoadingPlans(false);
     }
-  }, [toast]);
+  }, []);
+
+  const load = useCallback(async () => {
+    void Promise.all([loadMembersData(), loadPlans()]);
+  }, [loadMembersData, loadPlans]);
 
   useEffect(() => {
     void load();
@@ -235,7 +252,26 @@ export default function MembersPage() {
     }
   };
 
-  if (loading) return <PageSkeleton rows={8} />;
+  if (loadingMembers || membersError || !members) {
+    return (
+      <div className="space-y-4">
+        <PageSkeleton rows={2} />
+        {membersError && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-rose-400">{membersError}</p>
+            <button
+              type="button"
+              onClick={loadMembersData}
+              className="h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        <PageSkeleton rows={6} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

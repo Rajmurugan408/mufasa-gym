@@ -6,7 +6,7 @@ import type {
   Payment,
   PaymentMethod,
 } from '../../types/gym.ts';
-import { apiRequest } from '../../lib/api.ts';
+import { apiRequest, ApiError } from '../../lib/api.ts';
 import { formatDateIST, formatINR, getTodayIST } from '../../lib/gymLogic.ts';
 import { PAYMENT_METHOD_OPTIONS } from '../../lib/validation.ts';
 import { generatePaymentReceiptPDF } from '../../lib/exports.ts';
@@ -29,7 +29,10 @@ export default function PaymentsPage() {
     monthlyCollection: 0,
     yearlyCollection: 0,
   });
-  const [loading, setLoading] = useState(true);
+  const [loadingPayments, setLoadingPayments] = useState(true);
+  const [loadingMembers, setLoadingMembers] = useState(true);
+  const [loadingSettings, setLoadingSettings] = useState(true);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [idemKey, setIdemKey] = useState('');
@@ -43,26 +46,52 @@ export default function PaymentsPage() {
     notes: '',
   });
 
-  const load = useCallback(async () => {
+  const loadPaymentsData = useCallback(async () => {
+    setLoadingPayments(true);
+    setPaymentsError(null);
     try {
-      const [pRes, mRes, sRes] = await Promise.all([
-        apiRequest<{
-          payments: Payment[];
-          summary: { dailyCollection: number; monthlyCollection: number; yearlyCollection: number };
-        }>('/api/admin/payments'),
-        apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/members'),
-        apiRequest<{ settings: GymSettings }>('/api/admin/settings'),
-      ]);
+      const pRes = await apiRequest<{
+        payments: Payment[];
+        summary: { dailyCollection: number; monthlyCollection: number; yearlyCollection: number };
+      }>('/api/admin/payments');
       setPayments(pRes.payments);
       setSummary(pRes.summary);
+    } catch (err) {
+      setPayments([]);
+      setSummary({ dailyCollection: 0, monthlyCollection: 0, yearlyCollection: 0 });
+      setPaymentsError(err instanceof ApiError ? `${err.status} ${err.message}` : 'Failed to load payments');
+    } finally {
+      setLoadingPayments(false);
+    }
+  }, []);
+
+  const loadMembers = useCallback(async () => {
+    setLoadingMembers(true);
+    try {
+      const mRes = await apiRequest<{ members: MemberDirectoryRow[] }>('/api/admin/members');
       setMembers(mRes.members.filter((m) => !m.isArchived && m.pendingBalance > 0));
+    } catch {
+      setMembers([]);
+    } finally {
+      setLoadingMembers(false);
+    }
+  }, []);
+
+  const loadSettings = useCallback(async () => {
+    setLoadingSettings(true);
+    try {
+      const sRes = await apiRequest<{ settings: GymSettings }>('/api/admin/settings');
       setSettings(sRes.settings);
     } catch {
-      toast('error', 'Failed to load payments');
+      setSettings(null);
     } finally {
-      setLoading(false);
+      setLoadingSettings(false);
     }
-  }, [toast]);
+  }, []);
+
+  const load = useCallback(async () => {
+    void Promise.all([loadPaymentsData(), loadMembers(), loadSettings()]);
+  }, [loadPaymentsData, loadMembers, loadSettings]);
 
   useEffect(() => {
     void load();
@@ -112,7 +141,33 @@ export default function PaymentsPage() {
     }
   };
 
-  if (loading || !settings) return <PageSkeleton rows={6} />;
+  const paymentsReady = loadingPayments === false && paymentsError === null; const settingsReady = loadingSettings === false && settings !== null;
+
+  if (!paymentsReady || !settingsReady) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {loadingPayments && <PageSkeleton rows={1} />}
+          {paymentsError && (
+            <div className="rounded-xl bg-[#151518] border border-white/[0.08] p-5">
+              <p className="text-xs text-rose-400">{paymentsError}</p>
+              <button
+                type="button"
+                onClick={loadPaymentsData}
+                className="mt-2 h-8 px-3 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-medium text-white inline-flex items-center gap-1.5"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!loadingPayments && !paymentsError && <PageSkeleton rows={1} />}
+        </div>
+        <div className="rounded-xl bg-[#151518] border border-white/[0.08] p-5">
+          {loadingSettings ? <PageSkeleton rows={1} /> : <PageSkeleton rows={4} />}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
