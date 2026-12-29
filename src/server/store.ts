@@ -1044,10 +1044,17 @@ export async function saveSubmission(state: DatabaseState, registration: Registr
   }
 }
 
+function checkWrite(table: string, result: { error: { code?: string } | null }): void {
+  if (!result.error) return;
+  // Avoid logging row values or exposing database details to the client.
+  console.error('[store] Supabase write failed', table, result.error.code);
+  throw new Error('Unable to save gym records.');
+}
+
 async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState): Promise<void> {
   // membership plans
   if (state.membershipPlans.length) {
-    await sb.from('membership_plans').upsert(
+    checkWrite('membership_plans', await sb.from('membership_plans').upsert(
       state.membershipPlans.map((p) => ({
         id: p.id,
         name: p.name,
@@ -1060,18 +1067,11 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         updated_at: p.updatedAt,
       })),
       { onConflict: 'id' },
-    );
-  }
-  // registrations
-  if (state.registrations.length) {
-    await sb.from('registrations').upsert(
-      state.registrations.map(registrationRow),
-      { onConflict: 'id' },
-    );
+    ));
   }
   // members
   if (state.members.length) {
-    await sb.from('members').upsert(
+    checkWrite('members', await sb.from('members').upsert(
       state.members.map((m) => ({
         id: m.id,
         member_code: m.memberCode,
@@ -1112,11 +1112,11 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         updated_at: m.updatedAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
   // memberships
   if (state.memberships.length) {
-    await sb.from('memberships').upsert(
+    checkWrite('memberships', await sb.from('memberships').upsert(
       state.memberships.map((ms) => ({
         id: ms.id,
         member_id: ms.memberId,
@@ -1133,11 +1133,11 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         updated_at: ms.updatedAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
   // payments
   if (state.payments.length) {
-    await sb.from('payments').upsert(
+    checkWrite('payments', await sb.from('payments').upsert(
       state.payments.map((p) => ({
         id: p.id,
         receipt_number: p.receiptNumber,
@@ -1153,11 +1153,20 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         created_at: p.createdAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
+  }
+  // Approval references an existing registration. Save the member, membership
+  // and initial payment before recording the approved member ID.
+  // registrations
+  if (state.registrations.length) {
+    checkWrite('registrations', await sb.from('registrations').upsert(
+      state.registrations.map(registrationRow),
+      { onConflict: 'id' },
+    ));
   }
   // attendance
   if (state.attendance.length) {
-    await sb.from('attendance').upsert(
+    checkWrite('attendance', await sb.from('attendance').upsert(
       state.attendance.map((a) => ({
         id: a.id,
         member_id: a.memberId,
@@ -1168,11 +1177,11 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         created_at: a.createdAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
   // fitness progress
   if (state.fitnessProgress.length) {
-    await sb.from('fitness_progress').upsert(
+    checkWrite('fitness_progress', await sb.from('fitness_progress').upsert(
       state.fitnessProgress.map((fp) => ({
         id: fp.id,
         member_id: fp.memberId,
@@ -1184,17 +1193,17 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         created_at: fp.createdAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
   // notifications
   if (state.notifications.length) {
-    await sb.from('notifications').upsert(
+    checkWrite('notifications', await sb.from('notifications').upsert(
       state.notifications.map(notificationRow),
       { onConflict: 'id' },
-    );
+    ));
   }
   // settings
-  await sb.from('gym_settings').upsert(
+  checkWrite('gym_settings', await sb.from('gym_settings').upsert(
     {
       id: state.settings.id || 'default',
       gym_name: state.settings.gymName,
@@ -1215,10 +1224,10 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
       updated_at: state.settings.updatedAt,
     },
     { onConflict: 'id' },
-  );
+  ));
   // audit logs
   if (state.auditLogs.length) {
-    await sb.from('audit_logs').upsert(
+    checkWrite('audit_logs', await sb.from('audit_logs').upsert(
       state.auditLogs.map((a) => ({
         id: a.id,
         actor_email: a.actorEmail,
@@ -1229,10 +1238,10 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         created_at: a.createdAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
   // whatsapp connection + secret
-  await sb.from('whatsapp_connections').upsert(
+  checkWrite('whatsapp_connections', await sb.from('whatsapp_connections').upsert(
     {
       id: state.whatsappConnection.id || 'default',
       status: state.whatsappConnection.status,
@@ -1254,9 +1263,9 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
       updated_at: state.whatsappConnection.updatedAt,
     },
     { onConflict: 'id' },
-  );
+  ));
   // whatsapp settings
-  await sb.from('whatsapp_settings').upsert(
+  checkWrite('whatsapp_settings', await sb.from('whatsapp_settings').upsert(
     {
       id: state.whatsappSettings.id || 'default',
       automation_enabled: state.whatsappSettings.automationEnabled,
@@ -1269,10 +1278,10 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
       updated_at: state.whatsappSettings.updatedAt,
     },
     { onConflict: 'id' },
-  );
+  ));
   // whatsapp templates
   if (state.whatsappTemplates.length) {
-    await sb.from('whatsapp_templates').upsert(
+    checkWrite('whatsapp_templates', await sb.from('whatsapp_templates').upsert(
       state.whatsappTemplates.map((t) => ({
         id: t.id,
         category: t.category,
@@ -1292,18 +1301,18 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         updated_at: t.updatedAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
   // whatsapp consents
   if (state.whatsappConsents.length) {
-    await sb.from('whatsapp_consents').upsert(
+    checkWrite('whatsapp_consents', await sb.from('whatsapp_consents').upsert(
       state.whatsappConsents.map(consentRow),
       { onConflict: 'id' },
-    );
+    ));
   }
   // whatsapp queue
   if (state.whatsappQueue.length) {
-    await sb.from('whatsapp_message_queue').upsert(
+    checkWrite('whatsapp_message_queue', await sb.from('whatsapp_message_queue').upsert(
       state.whatsappQueue.map((q) => ({
         id: q.id,
         dedupe_key: q.dedupeKey,
@@ -1329,11 +1338,11 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         updated_at: q.updatedAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
   // whatsapp logs
   if (state.whatsappLogs.length) {
-    await sb.from('whatsapp_message_logs').upsert(
+    checkWrite('whatsapp_message_logs', await sb.from('whatsapp_message_logs').upsert(
       state.whatsappLogs.map((l) => ({
         id: l.id,
         queue_id: l.queueId,
@@ -1361,7 +1370,7 @@ async function persistStateToSupabase(sb: SupabaseClient, state: DatabaseState):
         updated_at: l.updatedAt,
       })),
       { onConflict: 'id' },
-    );
+    ));
   }
 }
 
